@@ -1,0 +1,23 @@
+/// *
+///  * Catalog of PINT-AE specification / rule-pack releases the hub can emit.
+///  * CustomizationID may stay @ae-1 across releases; release number still changes.
+model PintAeRulePack {
+  id                       String              @id @default(uuid()) @db.NVarChar(250)
+  release                  String              @unique @db.NVarChar(20)
+  pintGeneral              String              @db.NVarChar(20)
+  customizationBilling     String              @db.NVarChar(200)
+  customizationSelfBilling String              @db.NVarChar(200)
+  profileBilling           String              @db.NVarChar(200)
+  profileSelfBilling       String              @db.NVarChar(200)
+  builderCodeVersion       String              @db.NVarChar(50)
+  schematronHash           String?             @db.NVarChar(128)
+  isActive                 Boolean             @default(false)
+  activatedAt              DateTime?
+  createdAt                DateTime            @default(now())
+  updatedAt                DateTime            @updatedAt
+  submissions              InvoiceSubmission[]
+  invoices                 Invoice[]
+
+  @@index([isActive])
+  @@map("pint_ae_rule_packs")
+}

@@ -356,15 +356,16 @@ export default function IntegrationsPage() {
                   ))}
                 </select>
               </div>
-              <div className="flex items-end pb-2.5">
-                <label className="flex items-center gap-2 text-sm text-[var(--color-ink-muted)] cursor-pointer">
+              <div className="field">
+                <label className="field-label">Status</label>
+                <label className="field-check">
                   <input
                     name="isActive"
                     type="checkbox"
                     defaultChecked={editing.isActive}
-                    className="border-[var(--color-line)] text-[var(--color-brand-600)] focus:ring-[var(--color-brand-500)]"
+                    className="field-check-input"
                   />
-                  Active
+                  <span>Active</span>
                 </label>
               </div>
             </div>
@@ -390,17 +391,11 @@ export default function IntegrationsPage() {
       <Modal
         open={newKeys !== null}
         title="API Credentials Generated"
-        description="Save these now. The secret will not be shown again."
         onClose={() => setNewKeys(null)}
         size="md"
       >
         {newKeys && (
           <div className="space-y-3">
-            {newKeys.legalEntity ? (
-              <p className="page-subtitle">
-                Linked legal entity: {newKeys.legalEntity.code} — {newKeys.legalEntity.name}
-              </p>
-            ) : null}
             <div className="flex items-center gap-2">
               <span className="w-24 shrink-0 text-xs text-[var(--color-ink-subtle)]">API Key</span>
               <code className="flex-1 break-all border border-[var(--color-line)] bg-slate-50 px-2 py-1.5 font-mono text-xs">
@@ -497,13 +492,6 @@ export default function IntegrationsPage() {
           </div>
         </form>
       </section>
-
-      {legalEntities.length === 0 ? (
-        <p className="field-hint">
-          This tenant has no active legal entity. Open Tenants → Legal entities and create one
-          (for example CM_DXB) before adding a source system.
-        </p>
-      ) : null}
 
       <div className="panel">
         {integrations.length === 0 ? (

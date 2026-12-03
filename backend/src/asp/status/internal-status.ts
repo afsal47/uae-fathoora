@@ -11,6 +11,8 @@ export const ASP_SUBMISSION_STATUS = {
   ACCEPTED: 'ACCEPTED',
   REJECTED: 'REJECTED',
   FAILED: 'FAILED',
+  /** Hub could not confirm ASP accept/reject (e.g. timeout after send). */
+  UNKNOWN: 'UNKNOWN',
 } as const;
 
 export const PEPPOL_DELIVERY_STATUS = {

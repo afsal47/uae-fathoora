@@ -7,11 +7,10 @@
 
 ```
 IBMS  ──POST /v1/invoices──────────▶  Hub  ──▶  ASP  ──▶  Peppol + FTA
-IBMS  ◀─GET  /v1/invoices/.../status─┘         │
-IBMS  ──POST /v1/invoices/:id/asp-retry───────▶│──▶ /peppol/tdd/retry-failed
+IBMS  ◀─GET  /v1/invoices/.../status─┘
 ```
 
-Status and retry for IBMS are **poll / request APIs only**.  
+Status for IBMS is **poll only**. ASP re-pass / retry is not available — each invoice is submitted once (Source System → Hub → ASP).  
 Hub itself **auto-polls ASP** in the background for in-progress invoices and updates Hub status.
 
 ---
@@ -323,71 +322,18 @@ For GET, sign empty JSON object: `HMAC-SHA256(`${timestamp}.{}`)`.
 | `aspReferenceId` | ASP reference column |
 | `rejectionReason` | Reject reason column |
 
-### Retry — connect to source system (step by step)
+### After a failed or rejected submission
 
-IBMS must **never call ASP directly**. Retry is only:
+IBMS must **never call ASP directly**. Hub also does **not** expose ASP re-pass / retry APIs.
 
-`POST /v1/invoices/{hubInvoiceId}/asp-retry` → Hub → ASP `/peppol/tdd/retry-failed`
+| Hub status | What IBMS should do |
+|------------|---------------------|
+| In progress (`QUEUED` / `SUBMITTING` / `SUBMITTED`) | Keep polling status |
+| `ACCEPTED` / `COMPLETED` | Mark posted |
+| `FAILED` / `REJECTED` | Fix the invoice data in IBMS and create a **new** Hub invoice (`POST /v1/invoices`) with a new idempotency key if a corrected submission is required |
+| Ambiguous / unknown ASP outcome | Contact Hub ops; Hub can reconcile via ASP status / trackingId — still no blind resubmit |
 
-**Use Swagger tag `Invoices` (`/v1/invoices/...`), not `Admin - Invoices`.**
-
-#### Step 1 — Hub credentials in IBMS `.env`
-
-```env
-EINVOICE_HUB_URL=http://localhost:3000/v1
-EINVOICE_API_KEY=key_...
-EINVOICE_API_SECRET=secret_...
-EINVOICE_TENANT_CODE=CITY_MARINE
-EINVOICE_SOURCE_SYSTEM=IBMS_BROKING
-```
-
-#### Step 2 — Save Hub invoice id on create
-
-When IBMS posts `POST /v1/invoices`, store the response `id` (Hub numeric id) on the IBMS invoice / DC note row. That id is required for retry.
-
-#### Step 3 — Show Retry only when ASP tracking exists
-
-Enable the Retry button when Hub status poll shows a tracking / ASP reference id (and status is still retryable, e.g. `FAILED` / `SUBMITTED`). Without `trackingId`, ASP retry returns `400`. Hub then calls Evatra with ASP `companyId` + `invoiceId` (not `trackingId`).
-
-#### Step 4 — Wire the Retry button to Hub
-
-```typescript
-async aspRetry(hubInvoiceId: number) {
-  const timestamp = Date.now().toString();
-  const body = '{}';
-  const signature = crypto
-    .createHmac('sha256', process.env.EINVOICE_API_SECRET!)
-    .update(`${timestamp}.${body}`)
-    .digest('hex');
-
-  const res = await fetch(
-    `${process.env.EINVOICE_HUB_URL}/invoices/${hubInvoiceId}/asp-retry`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': process.env.EINVOICE_API_KEY!,
-        'x-timestamp': timestamp,
-        'x-signature': signature,
-      },
-      body,
-    },
-  );
-  if (!res.ok) {
-    throw new Error(`Hub asp-retry failed (${res.status}): ${await res.text()}`);
-  }
-  return res.json();
-}
-
-// UI
-onRetryClick(hubInvoiceId: number) {
-  return this.aspRetry(hubInvoiceId);
-}
-```
-
-#### Step 5 — Refresh status after retry
-
-Call `GET /v1/invoices/status?hubInvoiceId={id}` (or `GET /v1/invoices/{id}/status`) and update IBMS Status / ASP reference columns from the response.
+Optional: `POST /v1/invoices/{hubInvoiceId}/sync-status` asks Hub to poll ASP for that invoice and refresh Hub status (does not resubmit).
 
 Statuses: `DRAFT` → `QUEUED` → `SUBMITTING` → `SUBMITTED` → `ACCEPTED` / `COMPLETED` / `REJECTED` / `FAILED`
 
@@ -415,7 +361,7 @@ EINVOICE_SOURCE_SYSTEM=IBMS_BROKING
 - [ ] Self-bill: `profileExecutionId` = `00000000` and correct seller/buyer roles
 - [ ] AE lines: `rcmNatureCode`
 - [ ] Save Hub `id` and poll `GET /v1/invoices/status?hubInvoiceId=…` (or `GET /v1/invoices/:id/status`) — Hub pulls ASP status and updates itself, then returns Status / ASP reference
-- [ ] Retry button → `POST /v1/invoices/:id/asp-retry` (Swagger **Invoices**, not Admin; needs ASP trackingId)
+- [ ] On `FAILED` / `REJECTED`, fix data and create a new invoice — do not call removed ASP retry/requeue endpoints
 
 ---
 

@@ -1,0 +1,30 @@
+model Tenant {
+  id              String          @id @default(uuid()) @db.NVarChar(250)
+  code            String          @unique @db.NVarChar(100)
+  name            String          @db.NVarChar(200)
+  trn             String?         @db.NVarChar(50)
+  email           String?         @db.NVarChar(200)
+  /// * @deprecated Prefer AspConnection via LegalEntity. Kept for migration compatibility.
+  aspProvider     String          @db.NVarChar(50)
+  /// * @deprecated Prefer AspConnection / AspProviderApiConfig.
+  aspBaseUrl      String?         @db.NVarChar(500)
+  /// * @deprecated Prefer AspCredential on AspConnection.
+  aspApiKey       String?         @db.NVarChar(500)
+  isActive        Boolean         @default(true)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  /// * Next hub Peppol invoice number (inv-N); incremented on each create.
+  invoiceSequence Int             @default(0)
+  /// * Evatra submit invoiceType (e.g. UAE_PINT). Set on tenant create/edit.
+  aspInvoiceType  String          @default("UAE_PINT") @db.NVarChar(50)
+  /// * Evatra submit businessType (e.g. B2B / B2C). Set on tenant create/edit.
+  aspBusinessType String          @default("B2B") @db.NVarChar(50)
+  /// * Evatra submit invoiceSource (e.g. ERP). Set on tenant create/edit.
+  aspInvoiceSource String         @default("ERP") @db.NVarChar(50)
+  aspConnections  AspConnection[]
+  integrations    Integration[]
+  invoices        Invoice[]
+  legalEntities   LegalEntity[]
+
+  @@map("tenants")
+}

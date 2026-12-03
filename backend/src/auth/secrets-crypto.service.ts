@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
@@ -6,13 +7,23 @@ import { join } from 'path';
 const PREFIX = 'enc:v1:';
 
 /**
- * Encrypts secrets at rest without SECRETS_MASTER_KEY in .env.
- * Auto-creates `.data/secrets.key` on first use (gitignored).
+ * AES-256-GCM encryption for secrets at rest (ASP credentials, integration apiSecret).
+ *
+ * Key resolution order:
+ * 1. SECRETS_MASTER_KEY (required in production)
+ * 2. backend/.data/secrets.key (local/dev auto-create)
  */
 @Injectable()
-export class SecretsCryptoService {
+export class SecretsCryptoService implements OnModuleInit {
   private readonly logger = new Logger(SecretsCryptoService.name);
   private key: Buffer | null = null;
+
+  constructor(private readonly config: ConfigService) {}
+
+  onModuleInit() {
+    // Eagerly resolve so production misconfig fails at boot, not mid-request.
+    this.getKey();
+  }
 
   encrypt(plaintext: string | null | undefined): string | null | undefined {
     if (plaintext == null || plaintext === '') {
@@ -75,7 +86,7 @@ export class SecretsCryptoService {
     } catch (err) {
       this.logger.warn(
         `Cannot decrypt secret for display (${err instanceof Error ? err.message : 'unknown'}). ` +
-          'Restore backend/.data/secrets.key or re-save the secret in admin.',
+          'Restore SECRETS_MASTER_KEY / .data/secrets.key or re-save the secret in admin.',
       );
       return '****';
     }
@@ -87,28 +98,67 @@ export class SecretsCryptoService {
 
   private getKey(): Buffer {
     if (!this.key) {
-      this.key = this.loadOrCreateKey();
+      this.key = this.loadKey();
     }
     return this.key;
   }
 
-  private loadOrCreateKey(): Buffer {
-    const dir = join(process.cwd(), '.data');
-    const file = join(dir, 'secrets.key');
+  private loadKey(): Buffer {
+    const isProd =
+      (this.config.get<string>('NODE_ENV') ?? process.env.NODE_ENV ?? '')
+        .toLowerCase() === 'production';
 
+    const master = this.config.get<string>('SECRETS_MASTER_KEY')?.trim();
+    const filePath = join(process.cwd(), '.data', 'secrets.key');
+    const fileExists = existsSync(filePath);
+
+    if (isProd) {
+      if (!master) {
+        throw new Error(
+          'SECRETS_MASTER_KEY must be set in production. ' +
+            'Do not rely on auto-generated .data/secrets.key for shared databases.',
+        );
+      }
+      if (fileExists) {
+        this.logger.warn(
+          'Production is using SECRETS_MASTER_KEY. Ensure DB secrets were encrypted with this key (not a leftover .data/secrets.key).',
+        );
+      }
+      return createHash('sha256').update(master).digest();
+    }
+
+    // Dev: prefer existing file so previously encrypted local rows keep decrypting.
+    // Older builds ignored SECRETS_MASTER_KEY and always used .data/secrets.key.
+    if (fileExists) {
+      if (master) {
+        this.logger.warn(
+          'Both SECRETS_MASTER_KEY and .data/secrets.key are present. ' +
+            'Using .data/secrets.key for local compatibility. ' +
+            'To migrate: re-save secrets after removing the file, or set SECRETS_MASTER_KEY to the file contents.',
+        );
+      }
+      const raw = readFileSync(filePath, 'utf8').trim();
+      return createHash('sha256').update(raw).digest();
+    }
+
+    if (master) {
+      return createHash('sha256').update(master).digest();
+    }
+
+    return this.createDevKeyFile(filePath);
+  }
+
+  private createDevKeyFile(filePath: string): Buffer {
+    const dir = join(process.cwd(), '.data');
     if (!existsSync(dir)) {
       mkdirSync(dir, { recursive: true });
     }
 
-    if (existsSync(file)) {
-      const raw = readFileSync(file, 'utf8').trim();
-      return createHash('sha256').update(raw).digest();
-    }
-
     const generated = randomBytes(32).toString('hex');
-    writeFileSync(file, generated, { encoding: 'utf8', mode: 0o600 });
+    writeFileSync(filePath, generated, { encoding: 'utf8', mode: 0o600 });
     this.logger.log(
-      'Created .data/secrets.key for encrypting secrets (do not commit this file).',
+      'Created .data/secrets.key for encrypting secrets (do not commit this file). ' +
+        'For production, set SECRETS_MASTER_KEY explicitly instead.',
     );
     return createHash('sha256').update(generated).digest();
   }

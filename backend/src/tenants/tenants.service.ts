@@ -27,6 +27,16 @@ export class TenantsService {
             email: dto.email,
             // Deprecated legacy field; ASP routing uses AspConnection.
             aspProvider: '',
+            // Omit when empty so Prisma @default applies (not silent JS hardcodes).
+            ...(dto.aspInvoiceType?.trim()
+              ? { aspInvoiceType: dto.aspInvoiceType.trim() }
+              : {}),
+            ...(dto.aspBusinessType?.trim()
+              ? { aspBusinessType: dto.aspBusinessType.trim() }
+              : {}),
+            ...(dto.aspInvoiceSource?.trim()
+              ? { aspInvoiceSource: dto.aspInvoiceSource.trim() }
+              : {}),
             legalEntities: {
               create: {
                 code: dto.code.toUpperCase(),
@@ -106,6 +116,15 @@ export class TenantsService {
         trn: dto.trn,
         email: dto.email,
         isActive: dto.isActive,
+        ...(dto.aspInvoiceType !== undefined && dto.aspInvoiceType.trim()
+          ? { aspInvoiceType: dto.aspInvoiceType.trim() }
+          : {}),
+        ...(dto.aspBusinessType !== undefined && dto.aspBusinessType.trim()
+          ? { aspBusinessType: dto.aspBusinessType.trim() }
+          : {}),
+        ...(dto.aspInvoiceSource !== undefined && dto.aspInvoiceSource.trim()
+          ? { aspInvoiceSource: dto.aspInvoiceSource.trim() }
+          : {}),
       },
       include: { integrations: true },
     });

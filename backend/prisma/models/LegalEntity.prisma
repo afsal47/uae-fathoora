@@ -1,0 +1,19 @@
+model LegalEntity {
+  id             String          @id @default(uuid()) @db.NVarChar(250)
+  tenantId       String          @db.NVarChar(250)
+  code           String          @db.NVarChar(100)
+  name           String          @db.NVarChar(200)
+  trn            String?         @db.NVarChar(50)
+  email          String?         @db.NVarChar(200)
+  isActive       Boolean         @default(true)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  aspConnections AspConnection[]
+  integrations   Integration[]
+  invoices       Invoice[]
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onUpdate: NoAction)
+
+  @@unique([tenantId, code])
+  @@index([tenantId, isActive])
+  @@map("legal_entities")
+}

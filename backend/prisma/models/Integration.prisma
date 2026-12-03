@@ -1,0 +1,20 @@
+model Integration {
+  id            String       @id @default(uuid()) @db.NVarChar(250)
+  tenantId      String       @db.NVarChar(250)
+  code          String       @db.NVarChar(100)
+  name          String       @db.NVarChar(200)
+  authType      String       @default("API_KEY_HMAC") @db.NVarChar(50)
+  apiKey        String       @db.NVarChar(200)
+  apiSecret     String       @db.NVarChar(500)
+  isActive      Boolean      @default(true)
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  /// * Optional default legal entity for this integration.
+  legalEntityId String?      @db.NVarChar(250)
+  legalEntity   LegalEntity? @relation(fields: [legalEntityId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  tenant        Tenant       @relation(fields: [tenantId], references: [id], onUpdate: NoAction)
+  invoices      Invoice[]
+
+  @@unique([tenantId, code])
+  @@map("integrations")
+}

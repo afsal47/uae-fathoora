@@ -28,7 +28,9 @@ export default function DashboardPage() {
   ).length;
   const rejected = invoices.filter((i) => i.status === 'REJECTED').length;
   const pending = invoices.filter((i) =>
-    ['DRAFT', 'QUEUED', 'SUBMITTING', 'SUBMITTED'].includes(i.status),
+    ['DRAFT', 'QUEUED', 'SUBMITTING', 'SUBMITTED', 'SUBMISSION_UNKNOWN'].includes(
+      i.status,
+    ),
   ).length;
 
   const stats = [

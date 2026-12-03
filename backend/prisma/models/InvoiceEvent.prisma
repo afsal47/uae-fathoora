@@ -1,0 +1,14 @@
+model InvoiceEvent {
+  id         String   @id @default(uuid()) @db.NVarChar(250)
+  type       String   @db.NVarChar(50)
+  fromStatus String?  @db.NVarChar(50)
+  toStatus   String?  @db.NVarChar(50)
+  message    String
+  payload    String?  @db.NVarChar(Max)
+  createdAt  DateTime @default(now())
+  invoiceId  Int
+  invoice    Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId, createdAt])
+  @@map("invoice_events")
+}

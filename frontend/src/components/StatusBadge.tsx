@@ -7,6 +7,7 @@ const colors: Record<string, string> = {
   COMPLETED: 'badge-success',
   REJECTED: 'badge-danger',
   FAILED: 'badge-danger',
+  SUBMISSION_UNKNOWN: 'badge-warning',
   CANCELLED: 'badge-neutral',
 };
 

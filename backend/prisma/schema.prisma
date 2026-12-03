@@ -8,129 +8,97 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-model Tenant {
-  id              String        @id @default(uuid()) @db.NVarChar(250)
-  code            String        @unique @db.NVarChar(100)
-  name            String        @db.NVarChar(200)
-  trn             String?       @db.NVarChar(50)
-  email           String?       @db.NVarChar(200)
-  /** @deprecated Prefer AspConnection via LegalEntity. Kept for migration compatibility. */
-  aspProvider     String        @db.NVarChar(50)
-  /** @deprecated Prefer AspConnection / AspProviderApiConfig. */
-  aspBaseUrl      String?       @db.NVarChar(500)
-  /** @deprecated Prefer AspCredential on AspConnection. */
-  aspApiKey       String?       @db.NVarChar(500)
-  isActive        Boolean       @default(true)
-  /** Next hub Peppol invoice number (inv-N); incremented on each create. */
-  invoiceSequence Int           @default(0)
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
-  integrations    Integration[]
-  invoices        Invoice[]
-  legalEntities   LegalEntity[]
-  aspConnections  AspConnection[]
+/// *
+///  * Hub-wide admin configuration / ops audit trail (no secrets).
+///  * Complements AspProviderConfigAudit and AspConnectionAudit.
+model AdminAuditLog {
+  id         String   @id @default(uuid()) @db.NVarChar(250)
+  category   String   @db.NVarChar(50)
+  action     String   @db.NVarChar(80)
+  actor      String   @db.NVarChar(200)
+  targetType String?  @db.NVarChar(80)
+  targetId   String?  @db.NVarChar(250)
+  summary    String?  @db.NVarChar(500)
+  beforeJson String?  @db.NVarChar(Max)
+  afterJson  String?  @db.NVarChar(Max)
+  createdAt  DateTime @default(now())
 
-  @@map("tenants")
+  @@index([category, createdAt])
+  @@index([createdAt])
+  @@map("admin_audit_logs")
 }
 
-model Integration {
-  id              String    @id @default(uuid()) @db.NVarChar(250)
-  tenantId        String    @db.NVarChar(250)
-  code            String    @db.NVarChar(100)
-  name            String    @db.NVarChar(200)
-  authType        String    @default("API_KEY_HMAC") @db.NVarChar(50)
-  apiKey          String    @db.NVarChar(200)
-  apiSecret       String    @db.NVarChar(500)
-  /** Optional default legal entity for this integration. */
-  legalEntityId   String?   @db.NVarChar(250)
-  isActive        Boolean   @default(true)
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
-  tenant          Tenant    @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  legalEntity     LegalEntity? @relation(fields: [legalEntityId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  invoices        Invoice[]
-
-  @@unique([tenantId, code])
-  @@map("integrations")
-}
-
-model LegalEntity {
-  id           String          @id @default(uuid()) @db.NVarChar(250)
-  tenantId     String          @db.NVarChar(250)
-  code         String          @db.NVarChar(100)
-  name         String          @db.NVarChar(200)
-  trn          String?         @db.NVarChar(50)
-  email        String?         @db.NVarChar(200)
-  isActive     Boolean         @default(true)
-  createdAt    DateTime        @default(now())
-  updatedAt    DateTime        @updatedAt
-  tenant       Tenant          @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  integrations Integration[]
-  aspConnections AspConnection[]
-  invoices     Invoice[]
-
-  @@unique([tenantId, code])
-  @@index([tenantId, isActive])
-  @@map("legal_entities")
-}
-
-/** ASP Provider Master — no customer credentials. */
-model AspProvider {
-  id                     String                @id @default(uuid()) @db.NVarChar(250)
-  code                   String                @unique @db.NVarChar(50)
-  name                   String                @db.NVarChar(200)
-  status                 String                @default("INACTIVE") @db.NVarChar(20)
-  createdAt              DateTime              @default(now())
-  updatedAt              DateTime              @updatedAt
-  apiConfigs             AspProviderApiConfig[]
-  connections            AspConnection[]
-
-  @@map("asp_providers")
-}
-
-/** ASP API endpoint config per environment (paths used by adapters). */
-model AspProviderApiConfig {
-  id                String      @id @default(uuid()) @db.NVarChar(250)
-  aspProviderId     String      @db.NVarChar(250)
-  environment       String      @db.NVarChar(20)
-  baseUrl           String?     @db.NVarChar(500)
-  loginPath         String?     @db.NVarChar(500)
-  invoiceSubmitPath String?     @db.NVarChar(500)
-  statusPath        String?     @db.NVarChar(500)
-  timeoutMs         Int         @default(30000)
-  isActive          Boolean     @default(true)
-  createdAt         DateTime    @default(now())
-  updatedAt         DateTime    @updatedAt
-  aspProvider       AspProvider @relation(fields: [aspProviderId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-
-  @@unique([aspProviderId, environment])
-  @@map("asp_provider_api_configs")
-}
-
-/**
- * ASP connection for a legal entity.
- * Business rule: at most one ACTIVE connection per (legalEntityId, environment).
- */
+/// *
+///  * ASP connection for a legal entity.
+///  * Business rule: at most one ACTIVE connection per (legalEntityId, environment).
 model AspConnection {
-  id               String          @id @default(uuid()) @db.NVarChar(250)
-  tenantId         String          @db.NVarChar(250)
-  legalEntityId    String          @db.NVarChar(250)
-  aspProviderId    String          @db.NVarChar(250)
-  environment      String          @db.NVarChar(20)
-  status           String          @default("INACTIVE") @db.NVarChar(20)
-  lastTestAt       DateTime?
-  lastTestStatus   String?         @db.NVarChar(50)
-  createdAt        DateTime        @default(now())
-  updatedAt        DateTime        @updatedAt
-  tenant           Tenant          @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  legalEntity      LegalEntity     @relation(fields: [legalEntityId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  aspProvider      AspProvider     @relation(fields: [aspProviderId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  credentials      AspCredential[]
-  invoices         Invoice[]
+  id                 String                 @id @default(uuid()) @db.NVarChar(250)
+  tenantId           String                 @db.NVarChar(250)
+  legalEntityId      String                 @db.NVarChar(250)
+  aspProviderId      String                 @db.NVarChar(250)
+  environment        String                 @db.NVarChar(20)
+  status             String                 @default("INACTIVE") @db.NVarChar(20)
+  lastTestAt         DateTime?
+  lastTestStatus     String?                @db.NVarChar(50)
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
+  /// * Monotonic connection revision (credential/env/status changes).
+  connectionVersion  Int                    @default(1)
+  /// * Credential revision counter — secrets stay in asp_credentials only.
+  credentialRevision Int                    @default(1)
+  /// * Pointer to ACTIVE connection version row id (no FK).
+  activeVersionId    String?                @db.NVarChar(250)
+  audits             AspConnectionAudit[]
+  versions           AspConnectionVersion[]
+  aspProvider        AspProvider            @relation(fields: [aspProviderId], references: [id], onUpdate: NoAction)
+  legalEntity        LegalEntity            @relation(fields: [legalEntityId], references: [id], onUpdate: NoAction)
+  tenant             Tenant                 @relation(fields: [tenantId], references: [id], onUpdate: NoAction)
+  credentials        AspCredential[]
+  invoices           Invoice[]
 
   @@index([tenantId, status])
   @@index([legalEntityId, environment, status])
   @@map("asp_connections")
+}
+
+/// * Admin audit trail for ASP connection lifecycle (no secret values).
+model AspConnectionAudit {
+  id              String        @id @default(uuid()) @db.NVarChar(250)
+  aspConnectionId String        @db.NVarChar(250)
+  action          String        @db.NVarChar(50)
+  actor           String        @db.NVarChar(200)
+  beforeJson      String?       @db.NVarChar(Max)
+  afterJson       String?       @db.NVarChar(Max)
+  createdAt       DateTime      @default(now())
+  aspConnection   AspConnection @relation(fields: [aspConnectionId], references: [id], onUpdate: NoAction)
+
+  @@index([aspConnectionId, createdAt])
+  @@map("asp_connection_audits")
+}
+
+/// * Immutable tenant ASP connection revision (no secret values).
+model AspConnectionVersion {
+  id                 String              @id @default(uuid()) @db.NVarChar(250)
+  aspConnectionId    String              @db.NVarChar(250)
+  version            Int
+  status             String              @default("ACTIVE") @db.NVarChar(20)
+  aspProviderId      String              @db.NVarChar(250)
+  environment        String              @db.NVarChar(20)
+  connectionStatus   String              @db.NVarChar(20)
+  credentialKeysJson String              @db.NVarChar(Max)
+  credentialRevision Int
+  metaJson           String?             @db.NVarChar(Max)
+  createdBy          String              @db.NVarChar(200)
+  activatedAt        DateTime?
+  retiredAt          DateTime?
+  createdAt          DateTime            @default(now())
+  aspConnection      AspConnection       @relation(fields: [aspConnectionId], references: [id], onUpdate: NoAction)
+  submissions        InvoiceSubmission[]
+  invoices           Invoice[]           @relation("InvoiceConnectionVersion")
+
+  @@unique([aspConnectionId, version])
+  @@index([aspConnectionId, status])
+  @@map("asp_connection_versions")
 }
 
 model AspCredential {
@@ -146,73 +114,224 @@ model AspCredential {
   @@map("asp_credentials")
 }
 
+/// * ASP Provider Master — no customer credentials.
+model AspProvider {
+  id           String                   @id @default(uuid()) @db.NVarChar(250)
+  code         String                   @unique @db.NVarChar(50)
+  name         String                   @db.NVarChar(200)
+  status       String                   @default("INACTIVE") @db.NVarChar(20)
+  createdAt    DateTime                 @default(now())
+  updatedAt    DateTime                 @updatedAt
+  /// * CUSTOM = dedicated Nest adapter (EVATRA, HUB_INGEST, …).
+  adapterMode  String                   @default("CUSTOM") @db.NVarChar(30)
+  connections  AspConnection[]
+  apiConfigs   AspProviderApiConfig[]
+  configAudits AspProviderConfigAudit[]
+
+  @@map("asp_providers")
+}
+
+/// * ASP API endpoint config per environment (paths used by adapters).
+model AspProviderApiConfig {
+  id                       String                        @id @default(uuid()) @db.NVarChar(250)
+  aspProviderId            String                        @db.NVarChar(250)
+  environment              String                        @db.NVarChar(20)
+  baseUrl                  String?                       @db.NVarChar(500)
+  loginPath                String?                       @db.NVarChar(500)
+  invoiceSubmitPath        String?                       @db.NVarChar(500)
+  statusPath               String?                       @db.NVarChar(500)
+  timeoutMs                Int                           @default(30000)
+  isActive                 Boolean                       @default(true)
+  createdAt                DateTime                      @default(now())
+  updatedAt                DateTime                      @updatedAt
+  /// * HTTP method for invoice submit (GET/POST/PUT/PATCH).
+  httpMethod               String                        @default("POST") @db.NVarChar(10)
+  /// * Optional auth metadata for API config snapshots (custom adapters use their own protocol).
+  authType                 String                        @default("NONE") @db.NVarChar(40)
+  /// * Non-secret auth settings JSON (header names, credential key aliases, OAuth paths).
+  authConfigJson           String?                       @db.NVarChar(Max)
+  contentType              String                        @default("application/json") @db.NVarChar(100)
+  retryMaxAttempts         Int                           @default(0)
+  retryBackoffMs           Int                           @default(1000)
+  /// * Allowlisted header mapping JSON (no executable code).
+  headerMappingsJson       String?                       @db.NVarChar(Max)
+  /// * Allowlisted request body field mapping JSON.
+  requestMappingJson       String?                       @db.NVarChar(Max)
+  /// * Allowlisted response extraction / status mapping JSON.
+  responseMappingJson      String?                       @db.NVarChar(Max)
+  /// * Monotonic version; incremented when integration-affecting fields change.
+  configVersion            Int                           @default(1)
+  /// * Pointer to ACTIVE immutable version row id (no FK — avoids circular migrate).
+  activeVersionId          String?                       @db.NVarChar(250)
+  /// *
+  ///    * HTTP method for status polling (GET/POST/PUT/PATCH/DELETE).
+  ///    * Defaults to GET for backward compatibility with existing configs.
+  statusHttpMethod         String                        @default("GET") @db.NVarChar(10)
+  /// * Content-Type for status polling request body (when method is not GET).
+  statusContentType        String                        @default("application/json") @db.NVarChar(100)
+  /// * Allowlisted status-poll header mapping JSON (separate from submit).
+  statusHeaderMappingsJson String?                       @db.NVarChar(Max)
+  /// * Allowlisted status-poll request body/query mapping JSON.
+  statusRequestMappingJson String?                       @db.NVarChar(Max)
+  versions                 AspProviderApiConfigVersion[]
+  aspProvider              AspProvider                   @relation(fields: [aspProviderId], references: [id], onUpdate: NoAction)
+  configAudits             AspProviderConfigAudit[]
+
+  @@unique([aspProviderId, environment])
+  @@map("asp_provider_api_configs")
+}
+
+/// *
+///  * Immutable ASP provider API config revision.
+///  * Live asp_provider_api_configs mirrors the ACTIVE version; historical rows never mutate.
+model AspProviderApiConfigVersion {
+  id           String               @id @default(uuid()) @db.NVarChar(250)
+  apiConfigId  String               @db.NVarChar(250)
+  version      Int
+  /// * DRAFT | ACTIVE | RETIRED
+  status       String               @default("ACTIVE") @db.NVarChar(20)
+  /// * Secret-free snapshot of integration settings.
+  snapshotJson String               @db.NVarChar(Max)
+  createdBy    String               @db.NVarChar(200)
+  activatedAt  DateTime?
+  retiredAt    DateTime?
+  createdAt    DateTime             @default(now())
+  apiConfig    AspProviderApiConfig @relation(fields: [apiConfigId], references: [id], onUpdate: NoAction)
+  submissions  InvoiceSubmission[]
+  invoices     Invoice[]            @relation("InvoiceApiConfigVersion")
+
+  @@unique([apiConfigId, version])
+  @@index([apiConfigId, status])
+  @@map("asp_provider_api_config_versions")
+}
+
+/// * Immutable audit trail for ASP provider / API config changes.
+model AspProviderConfigAudit {
+  id            String                @id @default(uuid()) @db.NVarChar(250)
+  aspProviderId String                @db.NVarChar(250)
+  apiConfigId   String?               @db.NVarChar(250)
+  action        String                @db.NVarChar(50)
+  actor         String                @db.NVarChar(200)
+  beforeJson    String?               @db.NVarChar(Max)
+  afterJson     String?               @db.NVarChar(Max)
+  createdAt     DateTime              @default(now())
+  apiConfig     AspProviderApiConfig? @relation(fields: [apiConfigId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  aspProvider   AspProvider           @relation(fields: [aspProviderId], references: [id], onUpdate: NoAction)
+
+  @@index([aspProviderId, createdAt])
+  @@map("asp_provider_config_audits")
+}
+
+model Integration {
+  id            String       @id @default(uuid()) @db.NVarChar(250)
+  tenantId      String       @db.NVarChar(250)
+  code          String       @db.NVarChar(100)
+  name          String       @db.NVarChar(200)
+  authType      String       @default("API_KEY_HMAC") @db.NVarChar(50)
+  apiKey        String       @db.NVarChar(200)
+  apiSecret     String       @db.NVarChar(500)
+  isActive      Boolean      @default(true)
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  /// * Optional default legal entity for this integration.
+  legalEntityId String?      @db.NVarChar(250)
+  legalEntity   LegalEntity? @relation(fields: [legalEntityId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  tenant        Tenant       @relation(fields: [tenantId], references: [id], onUpdate: NoAction)
+  invoices      Invoice[]
+
+  @@unique([tenantId, code])
+  @@map("integrations")
+}
+
 model Invoice {
-  /** Hub numeric primary key (auto-increment). */
-  id                   Int            @id @default(autoincrement())
-  tenantId             String         @db.NVarChar(250)
-  integrationId        String         @db.NVarChar(250)
-  legalEntityId        String?        @db.NVarChar(250)
-  aspConnectionId      String?        @db.NVarChar(250)
-  sourceSystem         String         @db.NVarChar(100)
-  sourceDocumentId     String         @db.NVarChar(100)
-  idempotencyKey       String         @db.NVarChar(200)
-  /** Hub-generated Peppol cbc:ID, e.g. inv-1, inv-2, … */
-  invoiceNumber        String         @db.NVarChar(100)
-  /** Source-system document / DCNote number (IBMS), e.g. 119 */
-  sourceSystemDCNoteId String?        @db.NVarChar(100)
-  documentType         String         @db.NVarChar(50)
-  /** Hub-facing status (backward-compatible public API). */
-  status               String         @default("DRAFT") @db.NVarChar(50)
-  /** Layered internal statuses (provider-independent). */
-  hubProcessingStatus  String?        @db.NVarChar(50)
-  aspSubmissionStatus  String?        @db.NVarChar(50)
-  peppolDeliveryStatus String?        @db.NVarChar(50)
-  taxReportingStatus   String?        @db.NVarChar(50)
-  providerStatusRaw    String?        @db.NVarChar(100)
-  providerResponseCode String?        @db.NVarChar(50)
-  providerErrorMessage String?        @db.NVarChar(2000)
-  issueDate            DateTime
-  currencyCode         String         @default("AED") @db.NVarChar(3)
-  sellerName           String         @db.NVarChar(200)
-  sellerTrn            String?        @db.NVarChar(50)
-  sellerAddressLine1   String?        @db.NVarChar(200)
-  sellerAddressLine2   String?        @db.NVarChar(200)
-  sellerCity           String?        @db.NVarChar(100)
-  sellerState          String?        @db.NVarChar(100)
-  sellerPostalCode     String?        @db.NVarChar(50)
-  sellerCountryCode    String         @default("AE") @db.NVarChar(100)
-  buyerName            String         @db.NVarChar(200)
-  buyerTrn             String?        @db.NVarChar(50)
-  buyerAddressLine1    String?        @db.NVarChar(200)
-  buyerAddressLine2    String?        @db.NVarChar(200)
-  buyerCity            String?        @db.NVarChar(100)
-  buyerState           String?        @db.NVarChar(100)
-  buyerPostalCode      String?        @db.NVarChar(50)
-  buyerCountryCode     String         @default("AE") @db.NVarChar(100)
-  subtotalAmount       Decimal        @db.Decimal(18, 2)
-  taxAmount            Decimal        @db.Decimal(18, 2)
-  totalAmount          Decimal        @db.Decimal(18, 2)
-  notes                String?        @db.NVarChar(1000)
-  aspMessageId         String?        @db.NVarChar(100)
-  aspReferenceId       String?        @db.NVarChar(100)
-  aspPayload           String?        @db.NVarChar(Max)
-  aspResponse          String?        @db.NVarChar(Max)
-  submissionAttempts   Int            @default(0)
-  lastSubmissionError  String?        @db.NVarChar(2000)
-  lastSubmissionAt     DateTime?
-  rejectionReason      String?        @db.NVarChar(2000)
-  submittedAt          DateTime?
-  acceptedAt           DateTime?
-  rejectedAt           DateTime?
-  cancelledAt          DateTime?
-  createdAt            DateTime       @default(now())
-  updatedAt            DateTime       @updatedAt
-  tenant               Tenant         @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  integration          Integration    @relation(fields: [integrationId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  legalEntity          LegalEntity?   @relation(fields: [legalEntityId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  aspConnection        AspConnection? @relation(fields: [aspConnectionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  lines                InvoiceLine[]
-  events               InvoiceEvent[]
+  tenantId               String                       @db.NVarChar(250)
+  integrationId          String                       @db.NVarChar(250)
+  sourceSystem           String                       @db.NVarChar(100)
+  sourceDocumentId       String                       @db.NVarChar(100)
+  idempotencyKey         String                       @db.NVarChar(200)
+  /// * Hub-generated Peppol cbc:ID, e.g. inv-1, inv-2, …
+  invoiceNumber          String                       @db.NVarChar(100)
+  documentType           String                       @db.NVarChar(50)
+  /// * Hub-facing status (backward-compatible public API).
+  status                 String                       @default("DRAFT") @db.NVarChar(50)
+  issueDate              DateTime
+  currencyCode           String                       @default("AED") @db.NVarChar(3)
+  sellerName             String                       @db.NVarChar(200)
+  sellerTrn              String?                      @db.NVarChar(50)
+  sellerAddressLine1     String?                      @db.NVarChar(200)
+  sellerAddressLine2     String?                      @db.NVarChar(200)
+  sellerCity             String?                      @db.NVarChar(100)
+  sellerState            String?                      @db.NVarChar(100)
+  sellerPostalCode       String?                      @db.NVarChar(50)
+  sellerCountryCode      String                       @default("AE") @db.NVarChar(100)
+  buyerName              String                       @db.NVarChar(200)
+  buyerTrn               String?                      @db.NVarChar(50)
+  buyerAddressLine1      String?                      @db.NVarChar(200)
+  buyerAddressLine2      String?                      @db.NVarChar(200)
+  buyerCity              String?                      @db.NVarChar(100)
+  buyerState             String?                      @db.NVarChar(100)
+  buyerPostalCode        String?                      @db.NVarChar(50)
+  buyerCountryCode       String                       @default("AE") @db.NVarChar(100)
+  subtotalAmount         Decimal                      @db.Decimal(18, 2)
+  taxAmount              Decimal                      @db.Decimal(18, 2)
+  totalAmount            Decimal                      @db.Decimal(18, 2)
+  notes                  String?
+  aspMessageId           String?                      @db.NVarChar(100)
+  aspReferenceId         String?                      @db.NVarChar(100)
+  aspPayload             String?                      @db.NVarChar(Max)
+  aspResponse            String?                      @db.NVarChar(Max)
+  submissionAttempts     Int                          @default(0)
+  lastSubmissionError    String?                      @db.NVarChar(2000)
+  lastSubmissionAt       DateTime?
+  rejectionReason        String?                      @db.NVarChar(2000)
+  submittedAt            DateTime?
+  acceptedAt             DateTime?
+  rejectedAt             DateTime?
+  cancelledAt            DateTime?
+  createdAt              DateTime                     @default(now())
+  updatedAt              DateTime                     @updatedAt
+  /// * Source-system document / DCNote number (IBMS), e.g. 119
+  sourceSystemDCNoteId   String?                      @db.NVarChar(100)
+  /// * Hub numeric primary key (auto-increment).
+  id                     Int                          @id @default(autoincrement())
+  legalEntityId          String?                      @db.NVarChar(250)
+  aspConnectionId        String?                      @db.NVarChar(250)
+  /// * Layered internal statuses (provider-independent).
+  hubProcessingStatus    String?                      @db.NVarChar(50)
+  aspSubmissionStatus    String?                      @db.NVarChar(50)
+  peppolDeliveryStatus   String?                      @db.NVarChar(50)
+  taxReportingStatus     String?                      @db.NVarChar(50)
+  providerStatusRaw      String?                      @db.NVarChar(100)
+  providerResponseCode   String?                      @db.NVarChar(50)
+  providerErrorMessage   String?                      @db.NVarChar(2000)
+  /// * AspProviderApiConfig.id used at submission time (historical pin).
+  aspApiConfigId         String?                      @db.NVarChar(250)
+  /// * configVersion of that API config at submission time.
+  aspConfigVersion       Int?
+  /// * Sanitized snapshot of provider API config used for this invoice (no secrets).
+  aspConfigSnapshot      String?                      @db.NVarChar(Max)
+  /// * Immutable API config version row pinned at enqueue / submit.
+  aspApiConfigVersionId  String?                      @db.NVarChar(250)
+  /// * Immutable connection version row pinned at enqueue.
+  aspConnectionVersionId String?                      @db.NVarChar(250)
+  /// * PINT-AE rule pack used for this invoice.
+  pintRulePackId         String?                      @db.NVarChar(250)
+  /// * Denormalized PINT AE release, e.g. 1.0.5.
+  pintAeRelease          String?                      @db.NVarChar(20)
+  /// * Peppol IBT-024 CustomizationID used at build time.
+  customizationId        String?                      @db.NVarChar(200)
+  /// * Peppol IBT-023 ProfileID used at build time.
+  profileId              String?                      @db.NVarChar(200)
+  events                 InvoiceEvent[]
+  lines                  InvoiceLine[]
+  submissions            InvoiceSubmission[]
+  aspApiConfigVersion    AspProviderApiConfigVersion? @relation("InvoiceApiConfigVersion", fields: [aspApiConfigVersionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  aspConnection          AspConnection?               @relation(fields: [aspConnectionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  aspConnectionVersion   AspConnectionVersion?        @relation("InvoiceConnectionVersion", fields: [aspConnectionVersionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  integration            Integration                  @relation(fields: [integrationId], references: [id], onUpdate: NoAction)
+  legalEntity            LegalEntity?                 @relation(fields: [legalEntityId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  pintRulePack           PintAeRulePack?              @relation(fields: [pintRulePackId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  tenant                 Tenant                       @relation(fields: [tenantId], references: [id], onUpdate: NoAction)
 
   @@unique([tenantId, sourceSystem, sourceDocumentId, documentType])
   @@unique([tenantId, integrationId, idempotencyKey])
@@ -223,9 +342,23 @@ model Invoice {
   @@map("invoices")
 }
 
+model InvoiceEvent {
+  id         String   @id @default(uuid()) @db.NVarChar(250)
+  type       String   @db.NVarChar(50)
+  fromStatus String?  @db.NVarChar(50)
+  toStatus   String?  @db.NVarChar(50)
+  message    String
+  payload    String?  @db.NVarChar(Max)
+  createdAt  DateTime @default(now())
+  invoiceId  Int
+  invoice    Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId, createdAt])
+  @@map("invoice_events")
+}
+
 model InvoiceLine {
   id          String   @id @default(uuid()) @db.NVarChar(250)
-  invoiceId   Int
   lineNumber  Int
   description String   @db.NVarChar(500)
   quantity    Decimal  @db.Decimal(18, 4)
@@ -237,23 +370,112 @@ model InvoiceLine {
   totalAmount Decimal  @db.Decimal(18, 2)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+  invoiceId   Int
   invoice     Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
 
   @@unique([invoiceId, lineNumber])
   @@map("invoice_lines")
 }
 
-model InvoiceEvent {
-  id         String   @id @default(uuid()) @db.NVarChar(250)
-  invoiceId  Int
-  type       String   @db.NVarChar(50)
-  fromStatus String?  @db.NVarChar(50)
-  toStatus   String?  @db.NVarChar(50)
-  message    String   @db.NVarChar(1000)
-  payload    String?  @db.NVarChar(Max)
-  createdAt  DateTime @default(now())
-  invoice    Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+/// * Append-only archive of each ASP submission attempt (XML + version pins).
+model InvoiceSubmission {
+  id                     String                       @id @default(uuid()) @db.NVarChar(250)
+  invoiceId              Int
+  attemptNo              Int
+  status                 String                       @db.NVarChar(50)
+  aspApiConfigVersionId  String?                      @db.NVarChar(250)
+  aspConnectionVersionId String?                      @db.NVarChar(250)
+  pintRulePackId         String?                      @db.NVarChar(250)
+  customizationId        String?                      @db.NVarChar(200)
+  profileId              String?                      @db.NVarChar(200)
+  pintAeRelease          String?                      @db.NVarChar(20)
+  /// * Submitted XML (immutable for this attempt).
+  xml                    String?                      @db.NVarChar(Max)
+  payloadJson            String?                      @db.NVarChar(Max)
+  aspResponse            String?                      @db.NVarChar(Max)
+  errorMessage           String?                      @db.NVarChar(2000)
+  createdAt              DateTime                     @default(now())
+  aspApiConfigVersion    AspProviderApiConfigVersion? @relation(fields: [aspApiConfigVersionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  aspConnectionVersion   AspConnectionVersion?        @relation(fields: [aspConnectionVersionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  invoice                Invoice                      @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  pintRulePack           PintAeRulePack?              @relation(fields: [pintRulePackId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
+  @@unique([invoiceId, attemptNo])
   @@index([invoiceId, createdAt])
-  @@map("invoice_events")
+  @@map("invoice_submissions")
+}
+
+model LegalEntity {
+  id             String          @id @default(uuid()) @db.NVarChar(250)
+  tenantId       String          @db.NVarChar(250)
+  code           String          @db.NVarChar(100)
+  name           String          @db.NVarChar(200)
+  trn            String?         @db.NVarChar(50)
+  email          String?         @db.NVarChar(200)
+  isActive       Boolean         @default(true)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  aspConnections AspConnection[]
+  integrations   Integration[]
+  invoices       Invoice[]
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onUpdate: NoAction)
+
+  @@unique([tenantId, code])
+  @@index([tenantId, isActive])
+  @@map("legal_entities")
+}
+
+/// *
+///  * Catalog of PINT-AE specification / rule-pack releases the hub can emit.
+///  * CustomizationID may stay @ae-1 across releases; release number still changes.
+model PintAeRulePack {
+  id                       String              @id @default(uuid()) @db.NVarChar(250)
+  release                  String              @unique @db.NVarChar(20)
+  pintGeneral              String              @db.NVarChar(20)
+  customizationBilling     String              @db.NVarChar(200)
+  customizationSelfBilling String              @db.NVarChar(200)
+  profileBilling           String              @db.NVarChar(200)
+  profileSelfBilling       String              @db.NVarChar(200)
+  builderCodeVersion       String              @db.NVarChar(50)
+  schematronHash           String?             @db.NVarChar(128)
+  isActive                 Boolean             @default(false)
+  activatedAt              DateTime?
+  createdAt                DateTime            @default(now())
+  updatedAt                DateTime            @updatedAt
+  submissions              InvoiceSubmission[]
+  invoices                 Invoice[]
+
+  @@index([isActive])
+  @@map("pint_ae_rule_packs")
+}
+
+model Tenant {
+  id              String          @id @default(uuid()) @db.NVarChar(250)
+  code            String          @unique @db.NVarChar(100)
+  name            String          @db.NVarChar(200)
+  trn             String?         @db.NVarChar(50)
+  email           String?         @db.NVarChar(200)
+  /// * @deprecated Prefer AspConnection via LegalEntity. Kept for migration compatibility.
+  aspProvider     String          @db.NVarChar(50)
+  /// * @deprecated Prefer AspConnection / AspProviderApiConfig.
+  aspBaseUrl      String?         @db.NVarChar(500)
+  /// * @deprecated Prefer AspCredential on AspConnection.
+  aspApiKey       String?         @db.NVarChar(500)
+  isActive        Boolean         @default(true)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  /// * Next hub Peppol invoice number (inv-N); incremented on each create.
+  invoiceSequence Int             @default(0)
+  /// * Evatra submit invoiceType (e.g. UAE_PINT). Set on tenant create/edit.
+  aspInvoiceType  String          @default("UAE_PINT") @db.NVarChar(50)
+  /// * Evatra submit businessType (e.g. B2B / B2C). Set on tenant create/edit.
+  aspBusinessType String          @default("B2B") @db.NVarChar(50)
+  /// * Evatra submit invoiceSource (e.g. ERP). Set on tenant create/edit.
+  aspInvoiceSource String         @default("ERP") @db.NVarChar(50)
+  aspConnections  AspConnection[]
+  integrations    Integration[]
+  invoices        Invoice[]
+  legalEntities   LegalEntity[]
+
+  @@map("tenants")
 }

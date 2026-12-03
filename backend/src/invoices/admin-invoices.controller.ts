@@ -1,4 +1,5 @@
 import {
+  Body,
   Controller,
   Get,
   Header,
@@ -7,6 +8,8 @@ import {
   Post,
   Query,
   UseGuards,
+  UsePipes,
+  ValidationPipe,
 } from '@nestjs/common';
 import {
   ApiHeader,
@@ -17,6 +20,8 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { AdminAuthGuard } from '../auth/admin-auth.guard';
+import { AttachTrackingIdDto } from './dto/attach-tracking-id.dto';
+import { ReconcileSubmissionDto } from './dto/reconcile-submission.dto';
 import { InvoiceProcessingService } from './invoice-processing.service';
 import { InvoicesService } from './invoices.service';
 
@@ -25,6 +30,13 @@ import { InvoicesService } from './invoices.service';
 @UseGuards(AdminAuthGuard)
 @ApiSecurity('admin-key')
 @ApiHeader({ name: 'x-admin-key', required: true, description: 'Admin API key' })
+@UsePipes(
+  new ValidationPipe({
+    whitelist: true,
+    forbidNonWhitelisted: true,
+    transform: true,
+  }),
+)
 export class AdminInvoicesController {
   constructor(
     private readonly invoicesService: InvoicesService,
@@ -66,11 +78,34 @@ export class AdminInvoicesController {
     return this.invoiceProcessingService.syncAspStatus(id);
   }
 
-  @Post(':id/asp-retry')
+  @Post(':id/attach-tracking-id')
   @ApiOperation({
-    summary: 'Retry ASP Peppol TDD for this invoice trackingId',
+    summary:
+      'Attach ASP trackingId from provider portal to SUBMISSION_UNKNOWN, then reconcile status (never resubmits)',
   })
-  aspRetry(@Param('id', ParseIntPipe) id: number) {
-    return this.invoiceProcessingService.retryAsp(id);
+  attachTrackingId(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: AttachTrackingIdDto,
+  ) {
+    return this.invoiceProcessingService.attachTrackingIdAndReconcile(
+      id,
+      dto.trackingId,
+      { actor: dto.actor, note: dto.note },
+    );
+  }
+
+  @Post(':id/reconcile-submission')
+  @ApiOperation({
+    summary:
+      'Reconcile SUBMISSION_UNKNOWN via ASP trackingId lookup (blocks blind resubmit)',
+  })
+  reconcileSubmission(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: ReconcileSubmissionDto = {},
+  ) {
+    return this.invoiceProcessingService.reconcileAmbiguousSubmission(id, {
+      actor: dto.actor,
+      note: dto.note,
+    });
   }
 }

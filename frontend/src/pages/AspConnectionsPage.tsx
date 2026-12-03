@@ -10,6 +10,7 @@ import {
   aspProviderApi,
   legalEntityApi,
   tenantApi,
+  type AspApiConfig,
   type AspConnection,
   type AspProvider,
   type LegalEntity,
@@ -20,7 +21,7 @@ const CONNECTION_FIELD_TOOLTIPS = {
   legalEntity:
     'Select the legal entity for which this ASP connection will be configured.',
   aspProvider:
-    'Select the ASP provider that will process invoices for this legal entity. Only providers with implemented adapters can be used.',
+    'Select an ACTIVE custom ASP adapter (EVATRA, HUB_INGEST, …) set up under ASP Adapters.',
   environment:
     'Select the ASP environment for this connection. Use SANDBOX for testing and PRODUCTION for live invoice processing.',
   status:
@@ -29,7 +30,26 @@ const CONNECTION_FIELD_TOOLTIPS = {
     'Enter the API key provided by the selected ASP for authenticating this legal entity. Credentials are securely stored and must not be shared.',
   portalEmail:
     'Enter the ASP portal account email associated with the API key. This email is used during ASP authentication.',
+  accessToken:
+    'Enter the bearer access token issued by the ASP. Leave blank when editing to keep the existing token.',
+  username:
+    'Enter the Basic Auth username issued by the ASP for this legal entity.',
+  password:
+    'Enter the Basic Auth password issued by the ASP. Leave blank when editing to keep the existing password.',
+  clientId:
+    'Enter the OAuth2 client ID issued by the ASP for client-credentials authentication.',
+  clientSecret:
+    'Enter the OAuth2 client secret. Leave blank when editing to keep the existing secret.',
+  customCredential:
+    'Credential value required by this ASP auth configuration. Stored encrypted; never returned by the API.',
 } as const;
+
+type CredentialFieldDef = {
+  name: string;
+  label: string;
+  tooltip: string;
+  inputType: 'password' | 'email' | 'text';
+};
 
 function FieldLabel({
   label,
@@ -85,6 +105,284 @@ function readErrorMessage(err: unknown, fallback: string): string {
   return fallback;
 }
 
+function parseAuthConfigJson(raw?: string | null): Record<string, unknown> {
+  if (!raw?.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    /* ignore invalid JSON */
+  }
+  return {};
+}
+
+function resolveApiConfig(
+  provider: AspProvider | undefined,
+  environment: string,
+): AspApiConfig | undefined {
+  if (!provider?.apiConfigs?.length) return undefined;
+  const env = environment.toUpperCase();
+  return (
+    provider.apiConfigs.find((c) => c.environment.toUpperCase() === env) ??
+    provider.apiConfigs[0]
+  );
+}
+
+/**
+ * Credential fields shown on Connections, driven by provider auth type / adapter.
+ * Secrets are entered here; ASP Adapters configures endpoints / status for custom Nest adapters.
+ */
+function credentialFieldsForConnection(params: {
+  provider?: AspProvider;
+  environment: string;
+}): { authType: string; fields: CredentialFieldDef[]; hint: string } {
+  const provider = params.provider;
+  const code = (provider?.code ?? '').toUpperCase();
+  const adapterMode = (provider?.adapterMode ?? 'CUSTOM').toUpperCase();
+  const apiConfig = resolveApiConfig(provider, params.environment);
+  const authConfig = parseAuthConfigJson(apiConfig?.authConfigJson);
+  const authType = String(apiConfig?.authType ?? 'NONE').toUpperCase();
+
+  if (code === 'HUB_INGEST') {
+    return {
+      authType: 'NONE',
+      fields: [],
+      hint: 'HUB_INGEST is hub-only (source → hub). No outbound ASP credentials.',
+    };
+  }
+
+  // EVATRA (and legacy GENERIC) use portal R-Auth: apiKey + email.
+  if (code === 'EVATRA' || code === 'GENERIC' || adapterMode === 'CUSTOM') {
+    if (adapterMode === 'CUSTOM') {
+      return {
+        authType: 'CUSTOM',
+        fields: [
+          {
+            name: 'apiKey',
+            label: 'API key',
+            tooltip: CONNECTION_FIELD_TOOLTIPS.apiKey,
+            inputType: 'password',
+          },
+          {
+            name: 'email',
+            label: 'Portal email',
+            tooltip: CONNECTION_FIELD_TOOLTIPS.portalEmail,
+            inputType: 'email',
+          },
+        ],
+        hint: 'Custom adapter credentials (e.g. EVATRA R-Auth).',
+      };
+    }
+  }
+
+  const field = (
+    name: string,
+    label: string,
+    tooltip: string,
+    inputType: CredentialFieldDef['inputType'] = 'password',
+  ): CredentialFieldDef => ({ name, label, tooltip, inputType });
+
+  switch (authType) {
+    case 'API_KEY': {
+      const keyName = String(authConfig.apiKeyCredentialKey ?? 'apiKey').trim() || 'apiKey';
+      return {
+        authType,
+        fields: [
+          field(
+            keyName,
+            keyName === 'apiKey' ? 'API key' : `API key (${keyName})`,
+            CONNECTION_FIELD_TOOLTIPS.apiKey,
+          ),
+        ],
+        hint: `API key authentication — stored as credentials.${keyName}.`,
+      };
+    }
+    case 'LOGIN_JWT': {
+      const keyName =
+        String(authConfig.apiKeyCredentialKey ?? 'apiKey').trim() || 'apiKey';
+      const emailKey =
+        String(authConfig.loginEmailCredentialKey ?? 'email').trim() || 'email';
+      return {
+        authType,
+        fields: [
+          field(
+            keyName,
+            keyName === 'apiKey' ? 'API key' : `API key (${keyName})`,
+            CONNECTION_FIELD_TOOLTIPS.apiKey,
+          ),
+          field(
+            emailKey,
+            emailKey === 'email' ? 'Portal email' : `Email (${emailKey})`,
+            CONNECTION_FIELD_TOOLTIPS.portalEmail,
+            'email',
+          ),
+        ],
+        hint: 'LOGIN_JWT — hub posts apiKey+email to login, then sends JWT on later calls.',
+      };
+    }
+    case 'BEARER': {
+      const keyName =
+        String(authConfig.tokenCredentialKey ?? 'accessToken').trim() || 'accessToken';
+      return {
+        authType,
+        fields: [
+          field(
+            keyName,
+            keyName === 'accessToken' ? 'Access token' : `Access token (${keyName})`,
+            CONNECTION_FIELD_TOOLTIPS.accessToken,
+          ),
+        ],
+        hint: 'Bearer token authentication.',
+      };
+    }
+    case 'BASIC': {
+      const userKey =
+        String(authConfig.usernameCredentialKey ?? 'username').trim() || 'username';
+      const passKey =
+        String(authConfig.passwordCredentialKey ?? 'password').trim() || 'password';
+      return {
+        authType,
+        fields: [
+          field(
+            userKey,
+            userKey === 'username' ? 'Username' : `Username (${userKey})`,
+            CONNECTION_FIELD_TOOLTIPS.username,
+            'text',
+          ),
+          field(
+            passKey,
+            passKey === 'password' ? 'Password' : `Password (${passKey})`,
+            CONNECTION_FIELD_TOOLTIPS.password,
+          ),
+        ],
+        hint: 'Basic authentication — username and password.',
+      };
+    }
+    case 'OAUTH2_CLIENT_CREDENTIALS': {
+      const idKey =
+        String(authConfig.clientIdCredentialKey ?? 'clientId').trim() || 'clientId';
+      const secretKey =
+        String(authConfig.clientSecretCredentialKey ?? 'clientSecret').trim() ||
+        'clientSecret';
+      return {
+        authType,
+        fields: [
+          field(
+            idKey,
+            idKey === 'clientId' ? 'Client ID' : `Client ID (${idKey})`,
+            CONNECTION_FIELD_TOOLTIPS.clientId,
+            'text',
+          ),
+          field(
+            secretKey,
+            secretKey === 'clientSecret' ? 'Client secret' : `Client secret (${secretKey})`,
+            CONNECTION_FIELD_TOOLTIPS.clientSecret,
+          ),
+        ],
+        hint: 'OAuth2 client-credentials — client ID and secret.',
+      };
+    }
+    case 'CUSTOM_HEADERS': {
+      const credentialHeaders =
+        authConfig.credentialHeaders &&
+        typeof authConfig.credentialHeaders === 'object' &&
+        !Array.isArray(authConfig.credentialHeaders)
+          ? (authConfig.credentialHeaders as Record<string, string>)
+          : {};
+      const keys = [...new Set(Object.values(credentialHeaders).map((v) => String(v).trim()).filter(Boolean))];
+      if (keys.length === 0) {
+        return {
+          authType,
+          fields: [
+            field('apiKey', 'API key', CONNECTION_FIELD_TOOLTIPS.apiKey),
+          ],
+          hint: 'Custom header auth — enter credential values referenced by the provider auth settings.',
+        };
+      }
+      return {
+        authType,
+        fields: keys.map((key) =>
+          field(key, key, CONNECTION_FIELD_TOOLTIPS.customCredential),
+        ),
+        hint: 'Custom header auth — credentials mapped into request headers.',
+      };
+    }
+    case 'NONE':
+      return {
+        authType,
+        fields: [],
+        hint: 'No credentials required for this provider auth type.',
+      };
+    default:
+      return {
+        authType,
+        fields: [
+          field('apiKey', 'API key', CONNECTION_FIELD_TOOLTIPS.apiKey),
+          field('email', 'Portal email', CONNECTION_FIELD_TOOLTIPS.portalEmail, 'email'),
+        ],
+        hint: 'Enter credentials required by this ASP.',
+      };
+  }
+}
+
+function collectCredentialsFromForm(
+  fd: FormData,
+  fields: CredentialFieldDef[],
+): Record<string, string> | undefined {
+  const credentials: Record<string, string> = {};
+  for (const field of fields) {
+    const value = String(fd.get(field.name) ?? '').trim();
+    if (value) credentials[field.name] = value;
+  }
+  return Object.keys(credentials).length ? credentials : undefined;
+}
+
+function ConnectionCredentialFields({
+  fields,
+  authType,
+  hint,
+  existingKeys,
+}: {
+  fields: CredentialFieldDef[];
+  authType: string;
+  hint: string;
+  existingKeys?: string[];
+}) {
+  if (fields.length === 0) {
+    return (
+      <p className="text-xs" style={{ gridColumn: '1 / -1', opacity: 0.8 }}>
+        {hint}
+      </p>
+    );
+  }
+
+  return (
+    <>
+      <p className="text-xs" style={{ gridColumn: '1 / -1', opacity: 0.8 }}>
+        Auth type: <strong>{authType}</strong>. {hint} Secrets are encrypted; leave blank when
+        editing to keep existing values.
+      </p>
+      {fields.map((field) => (
+        <Field key={field.name} label={field.label} tooltip={field.tooltip}>
+          <input
+            className="input"
+            name={field.name}
+            type={field.inputType}
+            autoComplete={field.inputType === 'password' ? 'new-password' : 'off'}
+            placeholder={
+              existingKeys?.includes(field.name)
+                ? 'Leave blank to keep existing'
+                : undefined
+            }
+          />
+        </Field>
+      ))}
+    </>
+  );
+}
+
 export default function AspConnectionsPage() {
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [providers, setProviders] = useState<AspProvider[]>([]);
@@ -101,6 +399,13 @@ export default function AspConnectionsPage() {
   const [toast, setToast] = useState<{ type: 'success' | 'error'; message: string } | null>(
     null,
   );
+  const [createProviderId, setCreateProviderId] = useState('');
+  const [createEnvironment, setCreateEnvironment] = useState<'SANDBOX' | 'PRODUCTION'>(
+    'SANDBOX',
+  );
+  const [editEnvironment, setEditEnvironment] = useState<'SANDBOX' | 'PRODUCTION'>(
+    'SANDBOX',
+  );
   const { ask, confirmProps } = useConfirmAction();
 
   const showToast = (type: 'success' | 'error', message: string) => {
@@ -114,6 +419,15 @@ export default function AspConnectionsPage() {
         setTenants(t);
         setProviders(p);
         if (t.length > 0) setSelectedTenant(t[0].id);
+        const selectable = p.filter((row) => {
+          const mode = (row.adapterMode ?? 'CUSTOM').toUpperCase();
+          if (mode !== 'CUSTOM' || row.status !== 'ACTIVE' || !row.adapterRegistered) {
+            return false;
+          }
+          const impl = row.integrationImplementationStatus;
+          return !impl || impl === 'IMPLEMENTED' || impl === 'SCAFFOLD';
+        });
+        if (selectable.length > 0) setCreateProviderId(selectable[0].id);
       })
       .finally(() => setLoading(false));
   }, []);
@@ -169,22 +483,57 @@ export default function AspConnectionsPage() {
     });
   }, [connections, searchQuery]);
 
+  /** Active Nest-registered custom adapters only (for create dropdown). */
+  const selectableProviders = useMemo(
+    () =>
+      providers.filter((row) => {
+        const mode = (row.adapterMode ?? 'CUSTOM').toUpperCase();
+        if (mode !== 'CUSTOM') return false;
+        if (row.status !== 'ACTIVE') return false;
+        if (!row.adapterRegistered) return false;
+        const impl = row.integrationImplementationStatus;
+        return (
+          !impl ||
+          impl === 'IMPLEMENTED' ||
+          impl === 'SCAFFOLD'
+        );
+      }),
+    [providers],
+  );
+
+  const createProvider = selectableProviders.find((p) => p.id === createProviderId);
+  const createCreds = useMemo(
+    () =>
+      credentialFieldsForConnection({
+        provider: createProvider,
+        environment: createEnvironment,
+      }),
+    [createProvider, createEnvironment],
+  );
+
+  const editProvider =
+    providers.find((p) => p.id === editing?.aspProviderId) ?? editing?.aspProvider;
+  const editCreds = useMemo(
+    () =>
+      credentialFieldsForConnection({
+        provider: editProvider,
+        environment: editEnvironment,
+      }),
+    [editProvider, editEnvironment],
+  );
+
   const handleCreate = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError('');
     const fd = new FormData(e.currentTarget);
-    const apiKey = String(fd.get('apiKey') ?? '').trim();
-    const email = String(fd.get('email') ?? '').trim();
-    const credentials: Record<string, string> = {};
-    if (apiKey) credentials.apiKey = apiKey;
-    if (email) credentials.email = email;
+    const credentials = collectCredentialsFromForm(fd, createCreds.fields);
 
     const data: Record<string, unknown> = {
       legalEntityId: String(fd.get('legalEntityId')),
       aspProviderId: String(fd.get('aspProviderId')),
       environment: String(fd.get('environment')),
       status: String(fd.get('status') ?? 'INACTIVE'),
-      credentials: Object.keys(credentials).length ? credentials : undefined,
+      credentials,
     };
 
     ask(
@@ -210,16 +559,12 @@ export default function AspConnectionsPage() {
     if (!editing) return;
     setError('');
     const fd = new FormData(e.currentTarget);
-    const apiKey = String(fd.get('apiKey') ?? '').trim();
-    const email = String(fd.get('email') ?? '').trim();
-    const credentials: Record<string, string> = {};
-    if (apiKey) credentials.apiKey = apiKey;
-    if (email) credentials.email = email;
+    const credentials = collectCredentialsFromForm(fd, editCreds.fields);
 
     const data: Record<string, unknown> = {
       environment: String(fd.get('environment')),
       status: String(fd.get('status') ?? editing.status),
-      credentials: Object.keys(credentials).length ? credentials : undefined,
+      credentials,
     };
 
     ask(
@@ -294,6 +639,8 @@ export default function AspConnectionsPage() {
             onClick={() => {
               setError('');
               setEditing(null);
+              setCreateProviderId(providers[0]?.id ?? '');
+              setCreateEnvironment('SANDBOX');
               setShowForm(true);
             }}
           >
@@ -402,6 +749,9 @@ export default function AspConnectionsPage() {
                           onClick={() => {
                             setError('');
                             setShowForm(false);
+                            setEditEnvironment(
+                              c.environment === 'PRODUCTION' ? 'PRODUCTION' : 'SANDBOX',
+                            );
                             setEditing(c);
                           }}
                         >
@@ -460,17 +810,39 @@ export default function AspConnectionsPage() {
               ))}
             </select>
           </Field>
-          <Field label="ASP provider" tooltip={CONNECTION_FIELD_TOOLTIPS.aspProvider}>
-            <select className="input" name="aspProviderId" required>
-              {providers.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.code} ({p.integrationImplementationStatus ?? 'unknown'})
+          <Field label="ASP adapter" tooltip={CONNECTION_FIELD_TOOLTIPS.aspProvider}>
+            <select
+              className="input"
+              name="aspProviderId"
+              required
+              value={createProviderId}
+              onChange={(e) => setCreateProviderId(e.target.value)}
+              disabled={selectableProviders.length === 0}
+            >
+              {selectableProviders.length === 0 ? (
+                <option value="">
+                  No ACTIVE custom adapters — setup on ASP Adapters first
                 </option>
-              ))}
+              ) : (
+                selectableProviders.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.code} — {p.name}
+                  </option>
+                ))
+              )}
             </select>
           </Field>
           <Field label="Environment" tooltip={CONNECTION_FIELD_TOOLTIPS.environment}>
-            <select className="input" name="environment" defaultValue="SANDBOX">
+            <select
+              className="input"
+              name="environment"
+              value={createEnvironment}
+              onChange={(e) =>
+                setCreateEnvironment(
+                  e.target.value === 'PRODUCTION' ? 'PRODUCTION' : 'SANDBOX',
+                )
+              }
+            >
               <option value="SANDBOX">SANDBOX</option>
               <option value="PRODUCTION">PRODUCTION</option>
             </select>
@@ -478,12 +850,11 @@ export default function AspConnectionsPage() {
           <Field label="Status" tooltip={CONNECTION_FIELD_TOOLTIPS.status}>
             <StatusToggle />
           </Field>
-          <Field label="API key" tooltip={CONNECTION_FIELD_TOOLTIPS.apiKey}>
-            <input className="input" name="apiKey" type="password" autoComplete="new-password" />
-          </Field>
-          <Field label="Portal email" tooltip={CONNECTION_FIELD_TOOLTIPS.portalEmail}>
-            <input className="input" name="email" type="email" autoComplete="off" />
-          </Field>
+          <ConnectionCredentialFields
+            fields={createCreds.fields}
+            authType={createCreds.authType}
+            hint={createCreds.hint}
+          />
           <div className="form-actions">
             <button type="submit" className="btn btn-primary">
               Create
@@ -499,7 +870,6 @@ export default function AspConnectionsPage() {
             ? `Edit connection · ${editing.legalEntity?.code ?? 'Legal entity'} · ${editing.aspProvider?.code ?? 'ASP'}`
             : 'Edit ASP connection'
         }
-        description="Update environment, status, or credentials. Leave credential fields blank to keep existing values. Submit URL comes from ASP Provider API config."
         onClose={() => {
           setEditing(null);
           setError('');
@@ -530,8 +900,13 @@ export default function AspConnectionsPage() {
               <select
                 className="input"
                 name="environment"
-                defaultValue={editing.environment}
+                value={editEnvironment}
                 required
+                onChange={(e) =>
+                  setEditEnvironment(
+                    e.target.value === 'PRODUCTION' ? 'PRODUCTION' : 'SANDBOX',
+                  )
+                }
               >
                 <option value="SANDBOX">SANDBOX</option>
                 <option value="PRODUCTION">PRODUCTION</option>
@@ -540,32 +915,12 @@ export default function AspConnectionsPage() {
             <Field label="Status" tooltip={CONNECTION_FIELD_TOOLTIPS.status}>
               <StatusToggle defaultActive={editing.status === 'ACTIVE'} />
             </Field>
-            <Field label="API key" tooltip={CONNECTION_FIELD_TOOLTIPS.apiKey}>
-              <input
-                className="input"
-                name="apiKey"
-                type="password"
-                autoComplete="new-password"
-                placeholder={
-                  editing.credentialKeys?.includes('apiKey')
-                    ? 'Leave blank to keep existing'
-                    : undefined
-                }
-              />
-            </Field>
-            <Field label="Portal email" tooltip={CONNECTION_FIELD_TOOLTIPS.portalEmail}>
-              <input
-                className="input"
-                name="email"
-                type="email"
-                autoComplete="off"
-                placeholder={
-                  editing.credentialKeys?.includes('email')
-                    ? 'Leave blank to keep existing'
-                    : undefined
-                }
-              />
-            </Field>
+            <ConnectionCredentialFields
+              fields={editCreds.fields}
+              authType={editCreds.authType}
+              hint={editCreds.hint}
+              existingKeys={editing.credentialKeys}
+            />
             <div className="form-actions">
               <button
                 type="button"

@@ -2,7 +2,12 @@ import axios from 'axios';
 import { useEffect, useState } from 'react';
 import { Navigate, Outlet } from 'react-router-dom';
 import { Eye, EyeOff, Shield } from 'lucide-react';
-import { getAdminKey, setAdminKey, clearAdminKey, verifyAdminKey } from '../lib/api';
+import {
+  checkAdminSession,
+  clearLegacyAdminKeyStorage,
+  loginAdmin,
+  logoutAdminSession,
+} from '../lib/api';
 
 export default function LoginPage() {
   const [key, setKey] = useState('');
@@ -10,15 +15,29 @@ export default function LoginPage() {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [authed, setAuthed] = useState(false);
-  const [checking, setChecking] = useState(() => Boolean(getAdminKey()));
+  const [checking, setChecking] = useState(true);
 
   useEffect(() => {
-    const stored = getAdminKey();
-    if (!stored) {
-      return;
-    }
-    setAuthed(true);
-    setChecking(false);
+    let cancelled = false;
+    (async () => {
+      try {
+        const ok = await checkAdminSession();
+        if (!cancelled) {
+          setAuthed(ok);
+        }
+      } catch {
+        if (!cancelled) {
+          setAuthed(false);
+        }
+      } finally {
+        if (!cancelled) {
+          setChecking(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   if (authed) {
@@ -35,18 +54,15 @@ export default function LoginPage() {
     }
     setSubmitting(true);
     try {
-      const valid = await verifyAdminKey(trimmed);
-      if (!valid) {
-        clearAdminKey();
-        setError('That access key was not accepted.');
-        return;
-      }
-      setAdminKey(trimmed);
+      await loginAdmin(trimmed);
+      setKey('');
       setAuthed(true);
     } catch (err) {
-      clearAdminKey();
+      clearLegacyAdminKeyStorage();
       if (axios.isAxiosError(err) && !err.response) {
         setError('The hub is unavailable. Try again in a moment.');
+      } else if (axios.isAxiosError(err) && err.response?.status === 401) {
+        setError('That access key was not accepted.');
       } else {
         setError('That access key was not accepted.');
       }
@@ -85,7 +101,6 @@ export default function LoginPage() {
 
           <div>
             <h2 className="page-title">Sign in</h2>
-            <p className="page-subtitle">Use the access key issued for this hub.</p>
           </div>
 
           {checking ? (
@@ -133,8 +148,26 @@ export function RequireAdmin() {
   const [ok, setOk] = useState(false);
 
   useEffect(() => {
-    setOk(Boolean(getAdminKey()));
-    setReady(true);
+    let cancelled = false;
+    (async () => {
+      try {
+        const valid = await checkAdminSession();
+        if (!cancelled) {
+          setOk(valid);
+        }
+      } catch {
+        if (!cancelled) {
+          setOk(false);
+        }
+      } finally {
+        if (!cancelled) {
+          setReady(true);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   if (!ready) {
@@ -148,7 +181,7 @@ export function RequireAdmin() {
   return <Outlet />;
 }
 
-export function logoutAdmin() {
-  clearAdminKey();
+export async function logoutAdmin() {
+  await logoutAdminSession();
   window.location.href = '/login';
 }

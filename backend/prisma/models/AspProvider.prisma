@@ -1,0 +1,16 @@
+/// * ASP Provider Master — no customer credentials.
+model AspProvider {
+  id           String                   @id @default(uuid()) @db.NVarChar(250)
+  code         String                   @unique @db.NVarChar(50)
+  name         String                   @db.NVarChar(200)
+  status       String                   @default("INACTIVE") @db.NVarChar(20)
+  createdAt    DateTime                 @default(now())
+  updatedAt    DateTime                 @updatedAt
+  /// * CUSTOM = dedicated Nest adapter (EVATRA, HUB_INGEST, …).
+  adapterMode  String                   @default("CUSTOM") @db.NVarChar(30)
+  connections  AspConnection[]
+  apiConfigs   AspProviderApiConfig[]
+  configAudits AspProviderConfigAudit[]
+
+  @@map("asp_providers")
+}

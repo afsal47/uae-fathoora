@@ -1,4 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
+import {
+  AspTransportError,
+  isAbortLikeError,
+  isNetworkLikeError,
+} from '../../asp-transport.error';
 import { AspRuntimeCredentials, AspSubmissionError } from '../../asp.types';
 
 type CachedToken = {
@@ -50,7 +55,21 @@ export class EvatraAuthService {
     ).toString();
 
     this.logger.log(`Requesting EVATRA access token from ${loginUrl}`);
-    const posted = await this.postJson(loginUrl, { apiKey, email }, {}, runtime.timeoutMs);
+    let posted: { response: Response; body: Record<string, unknown> };
+    try {
+      posted = await this.postJson(
+        loginUrl,
+        { apiKey, email },
+        {},
+        runtime.timeoutMs,
+      );
+    } catch (error) {
+      // Login never delivered the invoice body — safe to retry later.
+      if (error instanceof AspTransportError) {
+        throw new AspTransportError(error.message, error.code, false);
+      }
+      throw error;
+    }
     if (!posted.response.ok) {
       throw new AspSubmissionError(
         this.formatHttpError(loginUrl, posted.response.status, posted.body),
@@ -103,17 +122,36 @@ export class EvatraAuthService {
     return posted;
   }
 
+  async authorizedDelete(
+    runtime: AspRuntimeCredentials,
+    url: string,
+  ): Promise<{ response: Response; body: Record<string, unknown> }> {
+    let token = await this.getJwt(runtime, false);
+    let deleted = await this.deleteJson(url, { 'R-Auth': token.jwt }, runtime.timeoutMs);
+    if (deleted.response.status === 401 && token.fromCache) {
+      this.clear(runtime);
+      token = await this.getJwt(runtime, true);
+      deleted = await this.deleteJson(url, { 'R-Auth': token.jwt }, runtime.timeoutMs);
+    }
+    return deleted;
+  }
+
   private async getJson(
     url: string,
     headers: Record<string, string>,
     timeoutMs: number,
   ) {
-    const response = await fetch(url, {
-      method: 'GET',
-      headers: { Accept: 'application/json', ...headers },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    return { response, body: await this.readBody(response) };
+    try {
+      const response = await fetch(url, {
+        method: 'GET',
+        headers: { Accept: 'application/json', ...headers },
+        redirect: 'error',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      return { response, body: await this.readBody(response) };
+    } catch (error) {
+      throw this.toTransportError(error, url, timeoutMs);
+    }
   }
 
   async postJson(
@@ -122,17 +160,71 @@ export class EvatraAuthService {
     headers: Record<string, string>,
     timeoutMs: number,
   ) {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        ...headers,
-      },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    return { response, body: await this.readBody(response) };
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          ...headers,
+        },
+        body: JSON.stringify(body),
+        redirect: 'error',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      return { response, body: await this.readBody(response) };
+    } catch (error) {
+      throw this.toTransportError(error, url, timeoutMs);
+    }
+  }
+
+  private async deleteJson(
+    url: string,
+    headers: Record<string, string>,
+    timeoutMs: number,
+  ) {
+    try {
+      const response = await fetch(url, {
+        method: 'DELETE',
+        headers: { Accept: 'application/json', ...headers },
+        redirect: 'error',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      return { response, body: await this.readBody(response) };
+    } catch (error) {
+      throw this.toTransportError(error, url, timeoutMs);
+    }
+  }
+
+  private toTransportError(
+    error: unknown,
+    url: string,
+    timeoutMs: number,
+  ): AspTransportError {
+    if (error instanceof AspTransportError) {
+      return error;
+    }
+    if (isAbortLikeError(error)) {
+      return new AspTransportError(
+        `EVATRA request timed out after ${timeoutMs}ms at ${url}`,
+        'TIMEOUT',
+        true,
+      );
+    }
+    if (isNetworkLikeError(error)) {
+      const detail = error instanceof Error ? error.message : 'network error';
+      return new AspTransportError(
+        `EVATRA network failure at ${url}: ${detail}`,
+        'NETWORK',
+        true,
+      );
+    }
+    const detail = error instanceof Error ? error.message : String(error);
+    return new AspTransportError(
+      `EVATRA transport failure at ${url}: ${detail}`,
+      'ABORTED',
+      true,
+    );
   }
 
   formatHttpError(
@@ -165,6 +257,10 @@ export class EvatraAuthService {
       const parsed = JSON.parse(text) as unknown;
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         return parsed as Record<string, unknown>;
+      }
+      // Peppol MLS list endpoints return a bare JSON array.
+      if (Array.isArray(parsed)) {
+        return { content: parsed };
       }
       return { raw: text };
     } catch {

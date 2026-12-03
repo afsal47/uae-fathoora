@@ -1,0 +1,23 @@
+/// *
+///  * Immutable ASP provider API config revision.
+///  * Live asp_provider_api_configs mirrors the ACTIVE version; historical rows never mutate.
+model AspProviderApiConfigVersion {
+  id           String               @id @default(uuid()) @db.NVarChar(250)
+  apiConfigId  String               @db.NVarChar(250)
+  version      Int
+  /// * DRAFT | ACTIVE | RETIRED
+  status       String               @default("ACTIVE") @db.NVarChar(20)
+  /// * Secret-free snapshot of integration settings.
+  snapshotJson String               @db.NVarChar(Max)
+  createdBy    String               @db.NVarChar(200)
+  activatedAt  DateTime?
+  retiredAt    DateTime?
+  createdAt    DateTime             @default(now())
+  apiConfig    AspProviderApiConfig @relation(fields: [apiConfigId], references: [id], onUpdate: NoAction)
+  submissions  InvoiceSubmission[]
+  invoices     Invoice[]            @relation("InvoiceApiConfigVersion")
+
+  @@unique([apiConfigId, version])
+  @@index([apiConfigId, status])
+  @@map("asp_provider_api_config_versions")
+}

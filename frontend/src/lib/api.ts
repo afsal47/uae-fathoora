@@ -1,40 +1,36 @@
 import axios from 'axios';
 
-const ADMIN_KEY_STORAGE = 'eih_admin_key';
-const ADMIN_KEY_AT_STORAGE = 'eih_admin_key_at';
-const ADMIN_SESSION_MS = 3 * 24 * 60 * 60 * 1000;
+const CSRF_COOKIE = 'eih_csrf';
+const LEGACY_ADMIN_KEY_STORAGE = 'eih_admin_key';
+const LEGACY_ADMIN_KEY_AT_STORAGE = 'eih_admin_key_at';
 
-export function getAdminKey(): string | null {
-  const key = localStorage.getItem(ADMIN_KEY_STORAGE);
-  if (!key) {
-    return null;
-  }
-
-  const storedAt = Number(localStorage.getItem(ADMIN_KEY_AT_STORAGE));
-  const signedInAt = Number.isFinite(storedAt) && storedAt > 0 ? storedAt : Date.now();
-  if (signedInAt !== storedAt) {
-    localStorage.setItem(ADMIN_KEY_AT_STORAGE, String(signedInAt));
-  }
-  if (Date.now() - signedInAt > ADMIN_SESSION_MS) {
-    clearAdminKey();
-    return null;
-  }
-  return key;
+/** Remove legacy localStorage admin key (never store secrets in the browser). */
+export function clearLegacyAdminKeyStorage() {
+  localStorage.removeItem(LEGACY_ADMIN_KEY_STORAGE);
+  localStorage.removeItem(LEGACY_ADMIN_KEY_AT_STORAGE);
 }
 
-export function setAdminKey(key: string) {
-  localStorage.setItem(ADMIN_KEY_STORAGE, key);
-  localStorage.setItem(ADMIN_KEY_AT_STORAGE, String(Date.now()));
-}
-
-export function clearAdminKey() {
-  localStorage.removeItem(ADMIN_KEY_STORAGE);
-  localStorage.removeItem(ADMIN_KEY_AT_STORAGE);
+function readCookie(name: string): string | null {
+  const parts = document.cookie.split(';');
+  for (const part of parts) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    if (key !== name) continue;
+    const raw = part.slice(idx + 1).trim();
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw;
+    }
+  }
+  return null;
 }
 
 function resolveApiBaseUrl(): string {
   const configured = import.meta.env.VITE_API_URL?.trim();
   if (!configured) {
+    // Same-origin via Vite proxy — required for HttpOnly session cookies on localhost.
     return '/v1';
   }
   const origin = configured.replace(/\/+$/, '');
@@ -47,25 +43,68 @@ export function getApiOrigin(): string {
   return base.startsWith('http') ? base.replace(/\/v1$/, '') : '';
 }
 
-const api = axios.create({ baseURL: resolveApiBaseUrl() });
+const api = axios.create({
+  baseURL: resolveApiBaseUrl(),
+  withCredentials: true,
+});
 
 api.interceptors.request.use((config) => {
-  const key = getAdminKey();
-  if (key && !config.headers['x-admin-key']) {
-    config.headers['x-admin-key'] = key;
+  const method = (config.method ?? 'get').toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+    const csrf = readCookie(CSRF_COOKIE);
+    if (csrf && !config.headers['x-csrf-token']) {
+      config.headers['x-csrf-token'] = csrf;
+    }
   }
   return config;
 });
 
 api.interceptors.response.use(
   (r) => r,
-  (error) => Promise.reject(error),
+  (error) => {
+    if (
+      axios.isAxiosError(error) &&
+      error.response?.status === 401 &&
+      !String(error.config?.url ?? '').includes('/admin/auth/login')
+    ) {
+      const path = window.location.pathname;
+      if (path !== '/login') {
+        window.location.href = '/login';
+      }
+    }
+    return Promise.reject(error);
+  },
 );
 
-/** Returns true only when the server accepts this admin key. */
-export async function verifyAdminKey(key: string): Promise<boolean> {
+export type AdminLoginResult = {
+  ok: boolean;
+  csrfToken: string;
+  expiresAt: string;
+};
+
+/** Exchange ADMIN_API_KEY for a server session cookie (key is not stored in the browser). */
+export async function loginAdmin(adminKey: string): Promise<AdminLoginResult> {
+  clearLegacyAdminKeyStorage();
+  const { data } = await api.post<AdminLoginResult>('/admin/auth/login', {
+    adminKey,
+  });
+  return data;
+}
+
+export async function logoutAdminSession(): Promise<void> {
+  clearLegacyAdminKeyStorage();
   try {
-    await api.get('/tenants', { headers: { 'x-admin-key': key } });
+    await api.post('/admin/auth/logout');
+  } catch {
+    // Session may already be expired; still clear local legacy state.
+  }
+}
+
+/** Returns true when the HttpOnly admin session cookie is accepted by the server. */
+export async function checkAdminSession(): Promise<boolean> {
+  clearLegacyAdminKeyStorage();
+  try {
+    await api.get('/admin/auth/me');
     return true;
   } catch (error) {
     if (axios.isAxiosError(error) && error.response?.status === 401) {
@@ -94,6 +133,12 @@ export type Tenant = {
   aspProvider: string;
   aspBaseUrl: string | null;
   aspApiKey: string | null;
+  /** Evatra submit invoiceType (e.g. UAE_PINT). */
+  aspInvoiceType?: string;
+  /** Evatra submit businessType (e.g. B2B). */
+  aspBusinessType?: string;
+  /** Evatra submit invoiceSource (e.g. ERP). */
+  aspInvoiceSource?: string;
   isActive: boolean;
   createdAt: string;
   integrations: Integration[];
@@ -273,6 +318,19 @@ export const invoiceApi = {
     api.get<Invoice>(`/admin/invoices/${id}`).then((r) => r.data),
   syncStatus: (id: number | string) =>
     api.post<Invoice>(`/admin/invoices/${id}/sync-status`).then((r) => r.data),
+  /** Attach ASP trackingId to SUBMISSION_UNKNOWN, then reconcile (never resubmits). */
+  attachTrackingId: (
+    id: number | string,
+    data: { trackingId: string; note?: string },
+  ) =>
+    api
+      .post<Invoice>(`/admin/invoices/${id}/attach-tracking-id`, data)
+      .then((r) => r.data),
+  /** Reconcile SUBMISSION_UNKNOWN via existing ASP trackingId (never resubmits). */
+  reconcileSubmission: (id: number | string, data?: { note?: string }) =>
+    api
+      .post<Invoice>(`/admin/invoices/${id}/reconcile-submission`, data ?? {})
+      .then((r) => r.data),
   xml: (id: number | string) =>
     api
       .get<string>(`/admin/invoices/${id}/xml`, {
@@ -287,10 +345,23 @@ export type AspProvider = {
   code: string;
   name: string;
   status: string;
+  adapterMode?: 'CUSTOM' | string;
   adapterRegistered?: boolean;
   integrationReady?: boolean;
   integrationImplementationStatus?: string;
   apiConfigs?: AspApiConfig[];
+};
+
+/** Nest-registered custom adapter from GET /asp-providers/adapters */
+export type AspAdapterCatalogItem = {
+  code: string;
+  name: string;
+  adapterMode: 'CUSTOM';
+  hubLocal: boolean;
+  alreadyConfigured: boolean;
+  providerId?: string | null;
+  providerStatus?: string | null;
+  providerName?: string | null;
 };
 
 export type AspApiConfig = {
@@ -301,7 +372,21 @@ export type AspApiConfig = {
   loginPath?: string | null;
   invoiceSubmitPath?: string | null;
   statusPath?: string | null;
+  httpMethod?: string;
+  statusHttpMethod?: string;
+  authType?: string;
+  authConfigJson?: string | null;
+  contentType?: string;
+  statusContentType?: string;
   timeoutMs: number;
+  retryMaxAttempts?: number;
+  retryBackoffMs?: number;
+  headerMappingsJson?: string | null;
+  statusHeaderMappingsJson?: string | null;
+  requestMappingJson?: string | null;
+  statusRequestMappingJson?: string | null;
+  responseMappingJson?: string | null;
+  configVersion?: number;
   isActive: boolean;
 };
 
@@ -322,8 +407,10 @@ export type AspConnection = {
 
 export const aspProviderApi = {
   list: () => api.get<AspProvider[]>('/asp-providers').then((r) => r.data),
-  create: (data: Record<string, unknown>) =>
-    api.post<AspProvider>('/asp-providers', data).then((r) => r.data),
+  listAdapters: () =>
+    api
+      .get<AspAdapterCatalogItem[]>('/asp-providers/adapters')
+      .then((r) => r.data),
   update: (id: string, data: Record<string, unknown>) =>
     api.patch<AspProvider>(`/asp-providers/${id}`, data).then((r) => r.data),
   listApiConfigs: (providerId: string) =>
@@ -371,6 +458,122 @@ export const aspConnectionApi = {
       .post<{ ok: boolean; message: string }>(
         `/tenants/${tenantId}/asp-connections/${id}/test`,
       )
+      .then((r) => r.data),
+};
+
+// ── Admin Operations Portal ──────────────────────────────────────────
+
+export type CompanyInvoiceStatusCount = {
+  status: string;
+  count: number;
+};
+
+export type CompanyAspConnection = {
+  id: string;
+  legalEntityId: string;
+  legalEntity?: Pick<LegalEntity, 'id' | 'code' | 'name'> | null;
+  aspProviderId: string;
+  aspProvider?: Pick<AspProvider, 'id' | 'code' | 'name' | 'status'> | null;
+  environment: string;
+  status: string;
+  connectionVersion?: number;
+  lastTestAt?: string | null;
+  lastTestStatus?: string | null;
+  /** Credential KEYS only — never values. */
+  credentialKeys: string[];
+  createdAt: string;
+  updatedAt?: string;
+};
+
+export type CompanyDetails = {
+  id: string;
+  code: string;
+  name: string;
+  trn: string | null;
+  email: string | null;
+  isActive: boolean;
+  invoiceSequence?: number;
+  createdAt: string;
+  updatedAt?: string;
+  invoiceCount: number;
+  invoicesByStatus: CompanyInvoiceStatusCount[];
+  legalEntities: LegalEntity[];
+  integrations: Integration[];
+  aspConnections: CompanyAspConnection[];
+};
+
+export type AspSubmissionListItem = {
+  id: string;
+  invoiceId: number;
+  attemptNo: number;
+  status: string;
+  aspApiConfigVersionId?: string | null;
+  aspConnectionVersionId?: string | null;
+  pintRulePackId?: string | null;
+  customizationId?: string | null;
+  profileId?: string | null;
+  pintAeRelease?: string | null;
+  errorMessage?: string | null;
+  createdAt: string;
+  invoice?: {
+    id: number;
+    tenantId: string;
+    invoiceNumber: string;
+    sourceDocumentId?: string | null;
+    documentType: string;
+    status: string;
+    sellerName: string;
+    buyerName: string;
+    totalAmount: string;
+    currencyCode: string;
+    aspMessageId?: string | null;
+    tenant?: { id: string; code: string; name: string };
+  };
+};
+
+export type AspSubmissionDetail = AspSubmissionListItem & {
+  xml?: string | null;
+  payloadJson?: string | null;
+  aspResponse?: string | null;
+  pintRulePack?: {
+    id: string;
+    release: string;
+    isActive: boolean;
+  } | null;
+  invoice?: AspSubmissionListItem['invoice'] & {
+    aspReferenceId?: string | null;
+  };
+};
+
+export type PaginatedResult<T> = {
+  page: number;
+  pageSize: number;
+  total: number;
+  items: T[];
+  note?: string;
+};
+
+export const adminOpsApi = {
+  getCompany: (tenantId: string) =>
+    api.get<CompanyDetails>(`/admin/companies/${tenantId}`).then((r) => r.data),
+
+  listSubmissions: (params?: {
+    tenantId?: string;
+    status?: string;
+    invoiceId?: string | number;
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  }) =>
+    api
+      .get<PaginatedResult<AspSubmissionListItem>>('/admin/submissions', {
+        params,
+      })
+      .then((r) => r.data),
+
+  getSubmission: (id: string) =>
+    api
+      .get<AspSubmissionDetail>(`/admin/submissions/${id}`)
       .then((r) => r.data),
 };
 
