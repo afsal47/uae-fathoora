@@ -93,16 +93,30 @@ describe('InvoicesService', () => {
       resolveLegalEntityIdForInvoice: jest.fn().mockResolvedValue('le-1'),
       resolveForLegalEntity: jest.fn().mockResolvedValue({ id: 'conn-1' }),
     };
+    const submissionPins = {
+      resolvePinsForEnqueue: jest.fn().mockResolvedValue({
+        aspApiConfigVersionId: 'cfgver-1',
+        aspConnectionVersionId: 'connver-1',
+        pintRulePackId: 'pint-ae-1-0-5',
+        pintAeRelease: '1.0.5',
+        customizationId: 'urn:peppol:pint:billing-1@ae-1',
+        profileId: 'urn:peppol:bis:billing',
+        aspApiConfigId: 'cfg-1',
+        aspConfigVersion: 1,
+      }),
+    };
 
     return {
       service: new InvoicesService(
         prisma as never,
         queueService as never,
         aspConnectionResolver as never,
+        submissionPins as never,
       ),
       prisma,
       queueService,
       aspConnectionResolver,
+      submissionPins,
     };
   }
 

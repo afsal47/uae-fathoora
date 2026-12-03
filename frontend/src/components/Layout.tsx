@@ -2,6 +2,7 @@ import { NavLink, Outlet } from 'react-router-dom';
 import {
   Building2,
   Cable,
+  ClipboardList,
   FileText,
   LayoutDashboard,
   Link2,
@@ -9,20 +10,21 @@ import {
   Server,
   Shield,
 } from 'lucide-react';
-import { clearAdminKey } from '../lib/api';
+import { logoutAdminSession } from '../lib/api';
 
 const links = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/tenants', label: 'Tenants', icon: Building2 },
   { to: '/integrations', label: 'Integrations', icon: Cable },
-  { to: '/asp-providers', label: 'ASP Providers', icon: Server },
+  { to: '/asp-providers', label: 'ASP Adapters', icon: Server },
   { to: '/asp-connections', label: 'ASP Connections', icon: Link2 },
   { to: '/invoices', label: 'Invoices', icon: FileText },
+  { to: '/asp-submissions', label: 'ASP Submissions', icon: ClipboardList },
 ];
 
 export default function Layout() {
-  const handleLogout = () => {
-    clearAdminKey();
+  const handleLogout = async () => {
+    await logoutAdminSession();
     window.location.href = '/login';
   };
 

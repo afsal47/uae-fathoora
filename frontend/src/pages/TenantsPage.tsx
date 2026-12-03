@@ -1,15 +1,34 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Building, Pencil, Plus, RefreshCw, Search } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Building, Eye, Pencil, Plus, RefreshCw, Search } from 'lucide-react';
 import ConfirmModal from '../components/ConfirmModal';
-import Modal from '../components/Modal';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { useConfirmAction } from '../hooks/useConfirmAction';
 import {
   legalEntityApi,
   tenantApi,
+  type LegalEntity,
   type Tenant,
 } from '../lib/api';
-
-const inputClass = 'input';
 
 /** Browsers treat email + password as a login and ignore autocomplete="off". */
 function unlockOnFocus(e: React.FocusEvent<HTMLInputElement>) {
@@ -25,20 +44,11 @@ function AutofillTrap() {
   );
 }
 
-function Field({
-  label,
-  children,
-}: {
-  label: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className="field">
-      <label className="field-label">{label}</label>
-      {children}
-    </div>
-  );
-}
+const appDialogContentClass =
+  'flex max-h-[min(92dvh,880px)] w-full max-w-[calc(100%-1.5rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl';
+
+const appDialogHeaderClass =
+  'gap-1 border-b border-border bg-secondary/40 px-4 py-3 pr-12 sm:px-5';
 
 export default function TenantsPage() {
   const [tenants, setTenants] = useState<Tenant[]>([]);
@@ -49,6 +59,10 @@ export default function TenantsPage() {
   const [showForm, setShowForm] = useState(false);
   const [editingTenant, setEditingTenant] = useState<Tenant | null>(null);
   const [legalEntitiesTenant, setLegalEntitiesTenant] = useState<Tenant | null>(null);
+  const [legalEntities, setLegalEntities] = useState<LegalEntity[]>([]);
+  const [legalEntitiesLoading, setLegalEntitiesLoading] = useState(false);
+  const [editingLegalEntity, setEditingLegalEntity] = useState<LegalEntity | null>(null);
+  const [showLegalEntityForm, setShowLegalEntityForm] = useState(false);
   const [error, setError] = useState('');
   const [legalEntityError, setLegalEntityError] = useState('');
   const { ask, confirmProps } = useConfirmAction();
@@ -108,15 +122,54 @@ export default function TenantsPage() {
     setError('');
   };
 
+  const loadLegalEntities = async (tenantId: string) => {
+    setLegalEntitiesLoading(true);
+    setLegalEntityError('');
+    try {
+      const rows = await legalEntityApi.list(tenantId);
+      setLegalEntities(rows);
+    } catch (err: any) {
+      const message = err.response?.data?.message ?? 'Failed to load legal entities';
+      setLegalEntityError(Array.isArray(message) ? message.join(', ') : message);
+      setLegalEntities([]);
+    } finally {
+      setLegalEntitiesLoading(false);
+    }
+  };
+
   const openLegalEntities = (tenant: Tenant) => {
     setShowForm(false);
     setEditingTenant(null);
     setLegalEntityError('');
+    setEditingLegalEntity(null);
+    setShowLegalEntityForm(false);
     setLegalEntitiesTenant(tenant);
+    void loadLegalEntities(tenant.id);
   };
 
   const closeLegalEntities = () => {
     setLegalEntitiesTenant(null);
+    setLegalEntities([]);
+    setEditingLegalEntity(null);
+    setShowLegalEntityForm(false);
+    setLegalEntityError('');
+  };
+
+  const openCreateLegalEntity = () => {
+    setEditingLegalEntity(null);
+    setLegalEntityError('');
+    setShowLegalEntityForm(true);
+  };
+
+  const openEditLegalEntity = (entity: LegalEntity) => {
+    setEditingLegalEntity(entity);
+    setLegalEntityError('');
+    setShowLegalEntityForm(true);
+  };
+
+  const closeLegalEntityForm = () => {
+    setEditingLegalEntity(null);
+    setShowLegalEntityForm(false);
     setLegalEntityError('');
   };
 
@@ -184,12 +237,43 @@ export default function TenantsPage() {
     if (!legalEntitiesTenant) return;
     setLegalEntityError('');
     const fd = new FormData(e.currentTarget);
+    const name = String(fd.get('name') ?? '').trim();
+    const trn = String(fd.get('trn') ?? '').trim() || undefined;
+    const email = String(fd.get('email') ?? '').trim() || undefined;
+    const isActive = fd.get('isActive') === 'on';
+
+    if (editingLegalEntity) {
+      ask(
+        {
+          title: 'Save legal entity changes?',
+          description: `Update ${editingLegalEntity.code} for tenant ${legalEntitiesTenant.code}?`,
+          confirmLabel: 'Save changes',
+        },
+        async () => {
+          try {
+            await legalEntityApi.update(legalEntitiesTenant.id, editingLegalEntity.id, {
+              name,
+              trn,
+              email,
+              isActive,
+            });
+            closeLegalEntityForm();
+            await loadLegalEntities(legalEntitiesTenant.id);
+          } catch (err: any) {
+            const message = err.response?.data?.message ?? 'Failed to update legal entity';
+            setLegalEntityError(Array.isArray(message) ? message.join(', ') : message);
+          }
+        },
+      );
+      return;
+    }
+
     const data = {
       code: String(fd.get('code') ?? '').trim(),
-      name: String(fd.get('name') ?? '').trim(),
-      trn: String(fd.get('trn') ?? '').trim() || undefined,
-      email: String(fd.get('email') ?? '').trim() || undefined,
-      isActive: fd.get('isActive') === 'on',
+      name,
+      trn,
+      email,
+      isActive,
     };
 
     ask(
@@ -201,7 +285,8 @@ export default function TenantsPage() {
       async () => {
         try {
           await legalEntityApi.create(legalEntitiesTenant.id, data);
-          closeLegalEntities();
+          closeLegalEntityForm();
+          await loadLegalEntities(legalEntitiesTenant.id);
         } catch (err: any) {
           const message = err.response?.data?.message ?? 'Failed to create legal entity';
           setLegalEntityError(Array.isArray(message) ? message.join(', ') : message);
@@ -224,122 +309,202 @@ export default function TenantsPage() {
         </button>
       </header>
 
-      <Modal
+      <Dialog
         open={showForm}
-        title="Register New Tenant"
-        description="Create the company account. Add legal entities and ASP connections next."
-        onClose={closeCreate}
+        onOpenChange={(open) => {
+          if (!open) closeCreate();
+        }}
       >
-        <form onSubmit={handleCreate} autoComplete="off" className="relative">
-          <AutofillTrap />
-          {error && !editingTenant && <p className="alert-error">{error}</p>}
-          <div className="form-grid form-grid-2">
-            <Field label="Tenant code *">
-              <input name="code" required placeholder="TENANT_CODE" className={inputClass} />
-            </Field>
-            <Field label="Company Name *">
-              <input name="name" required placeholder="Registered company name" className={inputClass} />
-            </Field>
-            <Field label="TRN">
-              <input name="trn" placeholder="Tax registration number" className={inputClass} />
-            </Field>
-            <Field label="Email">
-              <input
-                name="email"
-                type="text"
-                inputMode="email"
-                autoComplete="off"
-                readOnly
-                onFocus={unlockOnFocus}
-                placeholder="name@company.com"
-                className={inputClass}
-              />
-            </Field>
-          </div>
-          <div className="form-actions">
-            <button type="button" onClick={closeCreate} className="btn btn-ghost">
-              Cancel
-            </button>
-            <button type="submit" className="btn btn-primary">
-              Create Tenant
-            </button>
-          </div>
-        </form>
-      </Modal>
-
-      <Modal
-        open={editingTenant !== null}
-        title="Edit Tenant"
-        description="Update company details for this tenant."
-        onClose={closeEdit}
-      >
-        {editingTenant && (
+        <DialogContent showCloseButton className={appDialogContentClass}>
+          <DialogHeader className={appDialogHeaderClass}>
+            <DialogTitle>Register new tenant</DialogTitle>
+            <DialogDescription>Create a tenant and set default invoice submit fields.</DialogDescription>
+          </DialogHeader>
           <form
-            key={editingTenant.id}
-            onSubmit={handleUpdate}
+            id="create-tenant-form"
+            onSubmit={handleCreate}
             autoComplete="off"
-            className="relative"
+            className="relative flex min-h-0 flex-1 flex-col"
           >
             <AutofillTrap />
-            {error && <p className="alert-error">{error}</p>}
-            <div className="form-grid form-grid-2">
-              <Field label="Tenant code">
-                <input
-                  value={editingTenant.code}
-                  disabled
-                  className="input is-locked"
-                />
-              </Field>
-              <Field label="Company Name *">
-                <input
+            <div className="grid gap-3 px-4 py-3 sm:grid-cols-2 sm:px-5">
+              {error && !editingTenant ? (
+                <p className="alert-error sm:col-span-2">{error}</p>
+              ) : null}
+              <div className="grid gap-1.5">
+                <Label htmlFor="create-tenant-code">Tenant code *</Label>
+                <Input id="create-tenant-code" name="code" required placeholder="TENANT_CODE" />
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="create-tenant-name">Company name *</Label>
+                <Input
+                  id="create-tenant-name"
                   name="name"
                   required
-                  defaultValue={editingTenant.name}
-                  className={inputClass}
+                  placeholder="Registered company name"
                 />
-              </Field>
-              <Field label="TRN">
-                <input
-                  name="trn"
-                  defaultValue={editingTenant.trn ?? ''}
-                  className={inputClass}
-                />
-              </Field>
-              <Field label="Email">
-                <input
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="create-tenant-trn">TRN</Label>
+                <Input id="create-tenant-trn" name="trn" placeholder="Tax registration number" />
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="create-tenant-email">Email</Label>
+                <Input
+                  id="create-tenant-email"
                   name="email"
                   type="text"
                   inputMode="email"
                   autoComplete="off"
                   readOnly
                   onFocus={unlockOnFocus}
-                  defaultValue={editingTenant.email ?? ''}
-                  className={inputClass}
+                  placeholder="name@company.com"
                 />
-              </Field>
-              <div className="flex items-end pb-2.5">
-                <label className="flex items-center gap-2 text-sm text-[var(--color-ink-muted)] cursor-pointer">
-                  <input
-                    name="isActive"
-                    type="checkbox"
-                    defaultChecked={editingTenant.isActive}
-                    className="border-[var(--color-line)] text-[var(--color-brand-600)] focus:ring-[var(--color-brand-500)]"
-                  />
-                  Active
-                </label>
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="create-invoice-type">Invoice type</Label>
+                <Input
+                  id="create-invoice-type"
+                  name="aspInvoiceType"
+                  placeholder="e.g. UAE_PINT"
+                />
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="create-business-type">Business type</Label>
+                <Input
+                  id="create-business-type"
+                  name="aspBusinessType"
+                  placeholder="e.g. B2B"
+                />
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="create-invoice-source">Invoice source</Label>
+                <Input
+                  id="create-invoice-source"
+                  name="aspInvoiceSource"
+                  placeholder="e.g. ERP"
+                />
               </div>
             </div>
-            <div className="form-actions">
-              <button type="button" onClick={closeEdit} className="btn btn-ghost">
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={closeCreate}>
                 Cancel
-              </button>
-              <button type="submit" className="btn btn-primary">
-                Save Changes
-              </button>
-            </div>
+              </Button>
+              <Button type="submit">Create tenant</Button>
+            </DialogFooter>
           </form>
-        )}
-      </Modal>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={editingTenant !== null}
+        onOpenChange={(open) => {
+          if (!open) closeEdit();
+        }}
+      >
+        <DialogContent showCloseButton className={appDialogContentClass}>
+          <DialogHeader className={appDialogHeaderClass}>
+            <DialogTitle>Edit tenant</DialogTitle>
+            <DialogDescription>
+              {editingTenant
+                ? `${editingTenant.code} · ${editingTenant.name}`
+                : 'Update tenant details'}
+            </DialogDescription>
+          </DialogHeader>
+          {editingTenant ? (
+            <form
+              id="edit-tenant-form"
+              key={editingTenant.id}
+              onSubmit={handleUpdate}
+              autoComplete="off"
+              className="relative flex min-h-0 flex-1 flex-col"
+            >
+              <AutofillTrap />
+              <div className="grid gap-3 px-4 py-3 sm:grid-cols-2 sm:px-5">
+                {error ? <p className="alert-error sm:col-span-2">{error}</p> : null}
+                <div className="grid gap-1.5">
+                  <Label htmlFor="edit-tenant-code">Tenant code</Label>
+                  <Input id="edit-tenant-code" value={editingTenant.code} disabled />
+                </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="edit-tenant-name">Company name *</Label>
+                  <Input
+                    id="edit-tenant-name"
+                    name="name"
+                    required
+                    defaultValue={editingTenant.name}
+                  />
+                </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="edit-tenant-trn">TRN</Label>
+                  <Input
+                    id="edit-tenant-trn"
+                    name="trn"
+                    defaultValue={editingTenant.trn ?? ''}
+                  />
+                </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="edit-tenant-email">Email</Label>
+                  <Input
+                    id="edit-tenant-email"
+                    name="email"
+                    type="text"
+                    inputMode="email"
+                    autoComplete="off"
+                    readOnly
+                    onFocus={unlockOnFocus}
+                    defaultValue={editingTenant.email ?? ''}
+                  />
+                </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="edit-invoice-type">Invoice type</Label>
+                  <Input
+                    id="edit-invoice-type"
+                    name="aspInvoiceType"
+                    defaultValue={editingTenant.aspInvoiceType ?? ''}
+                    placeholder="e.g. UAE_PINT"
+                  />
+                </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="edit-business-type">Business type</Label>
+                  <Input
+                    id="edit-business-type"
+                    name="aspBusinessType"
+                    defaultValue={editingTenant.aspBusinessType ?? ''}
+                    placeholder="e.g. B2B"
+                  />
+                </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="edit-invoice-source">Invoice source</Label>
+                  <Input
+                    id="edit-invoice-source"
+                    name="aspInvoiceSource"
+                    defaultValue={editingTenant.aspInvoiceSource ?? ''}
+                    placeholder="e.g. ERP"
+                  />
+                </div>
+                <div className="grid gap-1.5">
+                  <Label>Status</Label>
+                  <label className="field-check">
+                    <input
+                      name="isActive"
+                      type="checkbox"
+                      defaultChecked={editingTenant.isActive}
+                    />
+                    Active
+                  </label>
+                </div>
+              </div>
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={closeEdit}>
+                  Cancel
+                </Button>
+                <Button type="submit">Save changes</Button>
+              </DialogFooter>
+            </form>
+          ) : null}
+        </DialogContent>
+      </Dialog>
 
       <section className="page-filters" aria-label="Tenant filters">
         <form className="filter-bar" onSubmit={applySearch}>
@@ -404,6 +569,13 @@ export default function TenantsPage() {
                     </td>
                     <td className="cell-actions">
                       <div className="table-actions">
+                        <Link
+                          to={`/companies/${t.id}`}
+                          className="btn-link"
+                          title="View company details"
+                        >
+                          <Eye size={14} /> View
+                        </Link>
                         <button
                           type="button"
                           onClick={() => openEdit(t)}
@@ -416,7 +588,7 @@ export default function TenantsPage() {
                           type="button"
                           onClick={() => openLegalEntities(t)}
                           className="btn-link"
-                          title="Add legal entity"
+                          title="Manage legal entities"
                         >
                           <Building size={14} /> Legal entities
                         </button>
@@ -430,71 +602,211 @@ export default function TenantsPage() {
         )}
       </div>
 
-      <Modal
+      <Dialog
         open={legalEntitiesTenant !== null}
-        title={
-          legalEntitiesTenant
-            ? `Add legal entity — ${legalEntitiesTenant.code}`
-            : 'Add legal entity'
-        }
-        description="Legal entities are the TRN-level businesses under this tenant. ASP connections are assigned per legal entity."
-        onClose={closeLegalEntities}
+        onOpenChange={(open) => {
+          if (!open) closeLegalEntities();
+        }}
       >
-        {legalEntitiesTenant ? (
-          <form
-            key={legalEntitiesTenant.id}
-            onSubmit={handleSaveLegalEntity}
-            className="form-grid form-grid-2"
-          >
-            {legalEntityError ? <p className="alert-error">{legalEntityError}</p> : null}
-            <Field label="Code *">
-              <input name="code" required placeholder="CM_DXB" className={inputClass} />
-            </Field>
-            <Field label="Name *">
-              <input
-                name="name"
-                required
-                placeholder="City Marine Dubai"
-                className={inputClass}
-              />
-            </Field>
-            <Field label="TRN">
-              <input
-                name="trn"
-                placeholder="100111456700003"
-                className={inputClass}
-              />
-            </Field>
-            <Field label="Email">
-              <input
-                name="email"
-                type="email"
-                placeholder="finance@company.ae"
-                className={inputClass}
-              />
-            </Field>
-            <div className="flex flex-col gap-3 justify-end pb-2.5">
-              <label className="flex items-center gap-2 text-sm text-[var(--color-ink-muted)] cursor-pointer">
-                <input
-                  name="isActive"
-                  type="checkbox"
-                  defaultChecked
-                  className="border-[var(--color-line)] text-[var(--color-brand-600)] focus:ring-[var(--color-brand-500)]"
-                />
-                Active
-              </label>
-            </div>
-            <div className="form-actions">
-              <button type="button" className="btn btn-ghost" onClick={closeLegalEntities}>
-                Cancel
-              </button>
-              <button type="submit" className="btn btn-primary">
-                Create legal entity
-              </button>
-            </div>
-          </form>
-        ) : null}
-      </Modal>
+        <DialogContent
+          showCloseButton
+          className={`${appDialogContentClass} sm:max-w-5xl`}
+        >
+          <DialogHeader className={appDialogHeaderClass}>
+            <DialogTitle>Legal entities</DialogTitle>
+            <DialogDescription>
+              {legalEntitiesTenant
+                ? `${legalEntitiesTenant.code} · ${legalEntitiesTenant.name}`
+                : 'Manage legal entities for this tenant'}
+            </DialogDescription>
+          </DialogHeader>
+
+          {legalEntitiesTenant ? (
+            !showLegalEntityForm ? (
+              <>
+                <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 py-3 sm:px-5">
+                  {legalEntityError ? <p className="alert-error">{legalEntityError}</p> : null}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-muted-foreground">
+                      {legalEntitiesLoading
+                        ? 'Loading…'
+                        : `${legalEntities.length} entit${legalEntities.length === 1 ? 'y' : 'ies'}`}
+                    </p>
+                    <Button type="button" size="sm" onClick={openCreateLegalEntity}>
+                      <Plus data-icon="inline-start" />
+                      New legal entity
+                    </Button>
+                  </div>
+
+                  {legalEntitiesLoading ? (
+                    <div className="loading-state">Loading legal entities…</div>
+                  ) : legalEntities.length === 0 ? (
+                    <div className="panel-empty">
+                      No legal entities yet. Create one to link integrations and ASP connections.
+                    </div>
+                  ) : (
+                    <div className="min-w-0 overflow-hidden rounded-none border border-border">
+                      <Table
+                        className="table-fixed"
+                        containerClassName="overflow-x-hidden"
+                      >
+                        <TableHeader>
+                          <TableRow className="hover:bg-transparent">
+                            <TableHead className="w-[12%]">Code</TableHead>
+                            <TableHead className="w-[28%]">Name</TableHead>
+                            <TableHead className="w-[18%] max-[720px]:hidden">TRN</TableHead>
+                            <TableHead className="w-[22%] max-[720px]:hidden">Email</TableHead>
+                            <TableHead className="w-[10%]">Status</TableHead>
+                            <TableHead className="w-[10%]">Actions</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {legalEntities.map((entity) => (
+                            <TableRow key={entity.id}>
+                              <TableCell
+                                className="truncate font-mono text-xs"
+                                title={entity.code}
+                              >
+                                {entity.code}
+                              </TableCell>
+                              <TableCell
+                                className="whitespace-normal break-words text-foreground"
+                                title={entity.name}
+                              >
+                                {entity.name}
+                              </TableCell>
+                              <TableCell
+                                className="truncate font-mono text-xs max-[720px]:hidden"
+                                title={entity.trn ?? undefined}
+                              >
+                                {entity.trn ?? '—'}
+                              </TableCell>
+                              <TableCell
+                                className="whitespace-normal break-all text-xs max-[720px]:hidden"
+                                title={entity.email ?? undefined}
+                              >
+                                {entity.email ?? '—'}
+                              </TableCell>
+                              <TableCell>
+                                <Badge
+                                  variant={entity.isActive ? 'secondary' : 'destructive'}
+                                  className={
+                                    entity.isActive
+                                      ? 'bg-emerald-50 text-emerald-700'
+                                      : undefined
+                                  }
+                                >
+                                  {entity.isActive ? 'Active' : 'Inactive'}
+                                </Badge>
+                              </TableCell>
+                              <TableCell>
+                                <Button
+                                  type="button"
+                                  variant="link"
+                                  size="sm"
+                                  className="h-auto px-0"
+                                  onClick={() => openEditLegalEntity(entity)}
+                                >
+                                  <Pencil data-icon="inline-start" />
+                                  Edit
+                                </Button>
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  )}
+                </div>
+
+                <DialogFooter>
+                  <Button type="button" variant="outline" onClick={closeLegalEntities}>
+                    Close
+                  </Button>
+                </DialogFooter>
+              </>
+            ) : (
+              <form
+                key={editingLegalEntity?.id ?? 'new-legal-entity'}
+                onSubmit={handleSaveLegalEntity}
+                className="flex min-h-0 flex-1 flex-col"
+              >
+                <div className="grid gap-3 px-4 py-3 sm:grid-cols-2 sm:px-5">
+                  {legalEntityError ? (
+                    <p className="alert-error sm:col-span-2">{legalEntityError}</p>
+                  ) : null}
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="legal-entity-code">Code *</Label>
+                    {editingLegalEntity ? (
+                      <Input
+                        id="legal-entity-code"
+                        value={editingLegalEntity.code}
+                        disabled
+                      />
+                    ) : (
+                      <Input
+                        id="legal-entity-code"
+                        name="code"
+                        required
+                        placeholder="CM_DXB"
+                      />
+                    )}
+                  </div>
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="legal-entity-name">Name *</Label>
+                    <Input
+                      id="legal-entity-name"
+                      name="name"
+                      required
+                      placeholder="City Marine Dubai"
+                      defaultValue={editingLegalEntity?.name ?? ''}
+                    />
+                  </div>
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="legal-entity-trn">TRN</Label>
+                    <Input
+                      id="legal-entity-trn"
+                      name="trn"
+                      placeholder="100111456700003"
+                      defaultValue={editingLegalEntity?.trn ?? ''}
+                    />
+                  </div>
+                  <div className="grid gap-1.5">
+                    <Label htmlFor="legal-entity-email">Email</Label>
+                    <Input
+                      id="legal-entity-email"
+                      name="email"
+                      type="email"
+                      placeholder="finance@company.ae"
+                      defaultValue={editingLegalEntity?.email ?? ''}
+                    />
+                  </div>
+                  <div className="grid gap-1.5">
+                    <Label>Status</Label>
+                    <label className="field-check">
+                      <input
+                        name="isActive"
+                        type="checkbox"
+                        defaultChecked={editingLegalEntity?.isActive ?? true}
+                      />
+                      Active
+                    </label>
+                  </div>
+                </div>
+                <DialogFooter>
+                  <Button type="button" variant="outline" onClick={closeLegalEntityForm}>
+                    Back
+                  </Button>
+                  <Button type="submit">
+                    {editingLegalEntity ? 'Save changes' : 'Create legal entity'}
+                  </Button>
+                </DialogFooter>
+              </form>
+            )
+          ) : null}
+        </DialogContent>
+      </Dialog>
 
       <ConfirmModal {...confirmProps} />
     </div>

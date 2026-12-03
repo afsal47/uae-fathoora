@@ -1,0 +1,98 @@
+model Invoice {
+  tenantId               String                       @db.NVarChar(250)
+  integrationId          String                       @db.NVarChar(250)
+  sourceSystem           String                       @db.NVarChar(100)
+  sourceDocumentId       String                       @db.NVarChar(100)
+  idempotencyKey         String                       @db.NVarChar(200)
+  /// * Hub-generated Peppol cbc:ID, e.g. inv-1, inv-2, …
+  invoiceNumber          String                       @db.NVarChar(100)
+  documentType           String                       @db.NVarChar(50)
+  /// * Hub-facing status (backward-compatible public API).
+  status                 String                       @default("DRAFT") @db.NVarChar(50)
+  issueDate              DateTime
+  currencyCode           String                       @default("AED") @db.NVarChar(3)
+  sellerName             String                       @db.NVarChar(200)
+  sellerTrn              String?                      @db.NVarChar(50)
+  sellerAddressLine1     String?                      @db.NVarChar(200)
+  sellerAddressLine2     String?                      @db.NVarChar(200)
+  sellerCity             String?                      @db.NVarChar(100)
+  sellerState            String?                      @db.NVarChar(100)
+  sellerPostalCode       String?                      @db.NVarChar(50)
+  sellerCountryCode      String                       @default("AE") @db.NVarChar(100)
+  buyerName              String                       @db.NVarChar(200)
+  buyerTrn               String?                      @db.NVarChar(50)
+  buyerAddressLine1      String?                      @db.NVarChar(200)
+  buyerAddressLine2      String?                      @db.NVarChar(200)
+  buyerCity              String?                      @db.NVarChar(100)
+  buyerState             String?                      @db.NVarChar(100)
+  buyerPostalCode        String?                      @db.NVarChar(50)
+  buyerCountryCode       String                       @default("AE") @db.NVarChar(100)
+  subtotalAmount         Decimal                      @db.Decimal(18, 2)
+  taxAmount              Decimal                      @db.Decimal(18, 2)
+  totalAmount            Decimal                      @db.Decimal(18, 2)
+  notes                  String?
+  aspMessageId           String?                      @db.NVarChar(100)
+  aspReferenceId         String?                      @db.NVarChar(100)
+  aspPayload             String?                      @db.NVarChar(Max)
+  aspResponse            String?                      @db.NVarChar(Max)
+  submissionAttempts     Int                          @default(0)
+  lastSubmissionError    String?                      @db.NVarChar(2000)
+  lastSubmissionAt       DateTime?
+  rejectionReason        String?                      @db.NVarChar(2000)
+  submittedAt            DateTime?
+  acceptedAt             DateTime?
+  rejectedAt             DateTime?
+  cancelledAt            DateTime?
+  createdAt              DateTime                     @default(now())
+  updatedAt              DateTime                     @updatedAt
+  /// * Source-system document / DCNote number (IBMS), e.g. 119
+  sourceSystemDCNoteId   String?                      @db.NVarChar(100)
+  /// * Hub numeric primary key (auto-increment).
+  id                     Int                          @id @default(autoincrement())
+  legalEntityId          String?                      @db.NVarChar(250)
+  aspConnectionId        String?                      @db.NVarChar(250)
+  /// * Layered internal statuses (provider-independent).
+  hubProcessingStatus    String?                      @db.NVarChar(50)
+  aspSubmissionStatus    String?                      @db.NVarChar(50)
+  peppolDeliveryStatus   String?                      @db.NVarChar(50)
+  taxReportingStatus     String?                      @db.NVarChar(50)
+  providerStatusRaw      String?                      @db.NVarChar(100)
+  providerResponseCode   String?                      @db.NVarChar(50)
+  providerErrorMessage   String?                      @db.NVarChar(2000)
+  /// * AspProviderApiConfig.id used at submission time (historical pin).
+  aspApiConfigId         String?                      @db.NVarChar(250)
+  /// * configVersion of that API config at submission time.
+  aspConfigVersion       Int?
+  /// * Sanitized snapshot of provider API config used for this invoice (no secrets).
+  aspConfigSnapshot      String?                      @db.NVarChar(Max)
+  /// * Immutable API config version row pinned at enqueue / submit.
+  aspApiConfigVersionId  String?                      @db.NVarChar(250)
+  /// * Immutable connection version row pinned at enqueue.
+  aspConnectionVersionId String?                      @db.NVarChar(250)
+  /// * PINT-AE rule pack used for this invoice.
+  pintRulePackId         String?                      @db.NVarChar(250)
+  /// * Denormalized PINT AE release, e.g. 1.0.5.
+  pintAeRelease          String?                      @db.NVarChar(20)
+  /// * Peppol IBT-024 CustomizationID used at build time.
+  customizationId        String?                      @db.NVarChar(200)
+  /// * Peppol IBT-023 ProfileID used at build time.
+  profileId              String?                      @db.NVarChar(200)
+  events                 InvoiceEvent[]
+  lines                  InvoiceLine[]
+  submissions            InvoiceSubmission[]
+  aspApiConfigVersion    AspProviderApiConfigVersion? @relation("InvoiceApiConfigVersion", fields: [aspApiConfigVersionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  aspConnection          AspConnection?               @relation(fields: [aspConnectionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  aspConnectionVersion   AspConnectionVersion?        @relation("InvoiceConnectionVersion", fields: [aspConnectionVersionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  integration            Integration                  @relation(fields: [integrationId], references: [id], onUpdate: NoAction)
+  legalEntity            LegalEntity?                 @relation(fields: [legalEntityId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  pintRulePack           PintAeRulePack?              @relation(fields: [pintRulePackId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  tenant                 Tenant                       @relation(fields: [tenantId], references: [id], onUpdate: NoAction)
+
+  @@unique([tenantId, sourceSystem, sourceDocumentId, documentType])
+  @@unique([tenantId, integrationId, idempotencyKey])
+  @@unique([tenantId, invoiceNumber, documentType])
+  @@index([tenantId, status])
+  @@index([integrationId, sourceDocumentId])
+  @@index([legalEntityId, status])
+  @@map("invoices")
+}

@@ -15,15 +15,20 @@ export class EvatraStatusMapper {
     rejectionReason?: string;
     normalized: NormalizedAspLifecycle;
   } {
+    // Prefer processStatus from get-document-status-by-tracking; fall back to legacy fields.
     const rawStatus = (
+      this.optionalString(body.processStatus) ??
       this.optionalString(body.status) ??
       this.optionalString(body.documentStatus) ??
       this.optionalString(body.processingStatus) ??
+      this.optionalString(body.invoiceStatus) ??
       'PENDING'
     ).toUpperCase();
     const sendingResult = (this.optionalString(body.sendingResult) ?? '').toUpperCase();
     const errorType = (this.optionalString(body.errorType) ?? '').toUpperCase();
-    const errorsText = this.formatAspErrors(body.errors);
+    const errorsText =
+      this.formatAspErrors(body.errors) ??
+      this.formatAspErrors(body.readableErrors);
     const invoiceError = this.optionalString(body.invoiceErrorMessage);
     const rejectionReason =
       this.optionalString(body.rejectionReason) ?? errorsText ?? invoiceError;

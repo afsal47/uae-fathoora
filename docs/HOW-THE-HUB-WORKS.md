@@ -19,7 +19,6 @@ POST /v1/invoices  ───────▶  save invoice
                                (XML as base64Document)
                                ◀──────── status / trackingId
 GET  /v1/invoices/.../status ◀─ refreshed status (Hub may poll ASP)
-POST /v1/invoices/:id/asp-retry ▶ ASP /peppol/tdd/retry-failed
 ```
 
 There are two apps in this repo:
@@ -53,7 +52,7 @@ The hub rejects the call if `sourceSystem` does not match the integration that o
 
 ## What the admin dashboard does
 
-Sign-in uses the hub admin key (`ADMIN_API_KEY` in `backend/.env`). The browser stores it and sends it as `x-admin-key`. This key is only for the dashboard. Source systems never use it.
+Sign-in uses the hub admin key (`ADMIN_API_KEY` in `backend/.env`). The browser posts it once to `POST /v1/admin/auth/login` and then uses an HttpOnly session cookie (plus CSRF). The key is **not** stored in localStorage. Source systems never use it. See [SECURITY.md](./SECURITY.md).
 
 | Page | Route | What you do there |
 |------|-------|-------------------|
@@ -86,7 +85,7 @@ For a hub running on your machine, use `http://localhost:3004/v1`. Restart the s
 
 The API key and secret are created on the Integrations page (**Regen Keys** replaces them). Copy them into the source system `.env`. Do not commit them.
 
-Status is by polling only (`GET /v1/invoices/status` or `GET /v1/invoices/:id/status`). Retry is `POST /v1/invoices/:id/asp-retry`.
+Status is by polling only (`GET /v1/invoices/status` or `GET /v1/invoices/:id/status`). ASP re-pass / retry endpoints are removed — invoices may only be submitted once (Source System → Hub → ASP).
 
 ## What happens when an invoice is posted
 
@@ -97,9 +96,9 @@ Status is by polling only (`GET /v1/invoices/status` or `GET /v1/invoices/:id/st
 5. The source document number (`sourceSystemDCNoteId`, or the older `sourceSystemCreditNoteId` / `invoiceNumber`) is saved as the IBMS DC note. It is not the Peppol id.
 6. The hub assigns the next Peppol number for that tenant: `inv-1`, `inv-2`, and so on (`tenants.invoiceSequence`).
 7. The invoice is saved as `QUEUED` and a job is added.
-8. The worker builds PINT-AE XML. `GenericAspAdapter` logs in at `{origin}/auth/login` with the tenant ASP API key and tenant email, then POSTs the document to `aspBaseUrl`. The header is `R-Auth` with the returned JWT. The XML is Base64 in `base64Document`, and the same API key is the body field `apiKey`.
+8. The worker builds PINT-AE XML. `EvatraAdapter` logs in at `{origin}/auth/login` with the tenant ASP API key and tenant email, then POSTs the document to `aspBaseUrl`. The header is `R-Auth` with the returned JWT. The XML is Base64 in `base64Document`, and the same API key is the body field `apiKey`.
 9. Status moves through `QUEUED` → `SUBMITTING` → `SUBMITTED` → `ACCEPTED` / `COMPLETED` or `REJECTED`. Evatra `COMPLETED` is stored as hub `COMPLETED`. A transport or ASP error becomes `FAILED`.
-10. After submit, the hub stores the ASP `trackingId`. Source systems poll status; Hub may poll ASP on that refresh. `POST /v1/invoices/:id/asp-retry` calls ASP Peppol TDD retry (`/peppol/tdd/retry-failed`) with ASP `companyId` + `invoiceId` (not `trackingId`).
+10. After submit, the hub stores the ASP `trackingId`. Source systems poll status; Hub may poll ASP on that refresh (`POST /v1/invoices/:id/sync-status`). There is no ASP re-pass path after a first submission.
 
 ## Invoice numbers
 
@@ -111,17 +110,17 @@ Status is by polling only (`GET /v1/invoices/status` or `GET /v1/invoices/:id/st
 
 ## Queue
 
-Invoice submission runs through BullMQ when Redis is configured.
+Invoice submission runs through BullMQ when Redis is configured. Exhausted failures are copied to a dead-letter queue (`invoice-submission-dlq`). Admin health: `GET /v1/admin/queue/health`. Full ops guide: [QUEUE-OPERATIONS.md](./QUEUE-OPERATIONS.md).
 
 | `QUEUE_MODE` | Behaviour |
 |--------------|-----------|
-| `bullmq` | Jobs go to Redis. Redis must be running at `REDIS_HOST` / `REDIS_PORT` (default `127.0.0.1:6379`). |
+| `bullmq` | Jobs go to Redis. Redis must be running at `REDIS_HOST` / `REDIS_PORT` (default `127.0.0.1:6379`). Production refuses silent fallback if Redis is missing. |
 | `inline` | Jobs run inside the API process. Use this on a machine with no Redis. A restart drops work that has not finished. |
-| unset, and no Redis host | Same as `inline`. |
+| unset, and no Redis host | Same as `inline` in non-production only. |
 
 `ECONNREFUSED 127.0.0.1:6379` means the API is in BullMQ mode and Redis is not running. Start Redis, or set `QUEUE_MODE=inline` and restart the API.
 
-Job ids use a hyphen (`invoice-12`), not a colon. Redis rejects custom ids that contain `:`.
+Job ids use a hyphen (`invoice-12`), not a colon. Redis rejects custom ids that contain `:`. For ambiguous outcomes use `POST /v1/admin/invoices/:id/reconcile-submission` or `attach-tracking-id` — never blind requeue to ASP.
 
 ## Hub environment
 
@@ -131,26 +130,32 @@ Copy these into `backend/.env`. Do not commit real values.
 |----------|---------|
 | `PORT` | API port. Local default is `3004`. |
 | `DATABASE_URL` | SQL Server connection string (database `UAE_FATHOORA`). |
-| `ADMIN_API_KEY` | Dashboard login. Sent as `x-admin-key`. |
+| `ADMIN_API_KEY` | Dashboard login secret. Browser exchanges it for a session cookie; do not put this in frontend code. |
+| `ADMIN_SESSION_SECRET` | Optional dedicated signer for admin session cookies (defaults from `ADMIN_API_KEY`). |
+| `ADMIN_SESSION_TTL_MS` | Admin session lifetime (default 8 hours). |
 | `HMAC_REQUIRED` | `false` skips `x-signature` / `x-timestamp`. Set `true` when the source system signs requests. |
-| `SECRETS_MASTER_KEY` | Encrypts ASP keys and integration secrets in the database. Every server that uses this database must use the same key. |
+| `SECRETS_MASTER_KEY` | **Required in production.** Encrypts ASP keys and integration secrets. Every server that uses this database must use the same key. |
+| `CORS_ORIGINS` | Comma-separated browser origins. **Required in production.** Empty allows all only in development. |
+| `COOKIE_SECURE` / `COOKIE_SAMESITE` | Cookie flags for cross-site admin UI (production typically `true` / `None`). |
+| `ASP_OUTBOUND_HOST_ALLOWLIST` | Optional comma-separated ASP host allowlist (`*.example.com` supported). |
+| `SWAGGER_ENABLED` | Set `true` to expose `/docs` in production (off by default when `NODE_ENV=production`). |
 | `QUEUE_MODE` | `bullmq` or `inline`. |
-| `REDIS_HOST`, `REDIS_PORT`, `REDIS_URL` | Redis for BullMQ. |
-| `CORS_ORIGINS` | Comma-separated browser origins. Empty allows all. |
+| `REDIS_HOST`, `REDIS_PORT`, `REDIS_URL`, `REDIS_PASSWORD`, `REDIS_TLS` | Redis for BullMQ. |
+| `QUEUE_ATTEMPTS`, `QUEUE_BACKOFF_MS`, `QUEUE_JOB_TIMEOUT_MS`, `QUEUE_LOCK_DURATION_MS`, `QUEUE_CONCURRENCY` | BullMQ retry / timeout / worker tuning. See [QUEUE-OPERATIONS.md](./QUEUE-OPERATIONS.md). |
 
-Frontend `frontend/.env`:
+Frontend `frontend/.env` (local — prefer Vite proxy so session cookies work):
 
 ```env
-VITE_API_URL=http://localhost:3004
+# leave VITE_API_URL unset to use /v1 via Vite proxy
 ```
 
-Production:
+Production (cross-origin API):
 
 ```env
 VITE_API_URL=https://api.uaefathoora.ikeypos.com
 ```
 
-The frontend adds `/v1` if you omit it. Restart Vite after changing this file.
+The frontend adds `/v1` if you omit it. Restart Vite after changing this file. Full security notes: [SECURITY.md](./SECURITY.md).
 
 ## Run it locally
 
@@ -178,12 +183,13 @@ If `npm run start:dev` crashes with `Cannot find module './app.controller'`, sto
 | Accept a new invoice field | `backend/src/invoices/dto/create-invoice.dto.ts` |
 | Save or price an invoice | `backend/src/invoices/invoices.service.ts` |
 | Peppol XML / payload | `backend/src/asp/pint-ae-xml.builder.ts`, `pint-ae-payload.builder.ts` |
-| How XML is posted to the ASP | `backend/src/asp/generic-asp.adapter.ts` |
+| How XML is posted to the ASP | `backend/src/asp/providers/evatra/evatra.adapter.ts` |
 | API key check | `backend/src/auth/api-key.guard.ts` |
 | Admin key check | `backend/src/auth/admin-auth.guard.ts` |
-| Queue | `backend/src/queue/queue.service.ts` |
+| Queue / DLQ / health | `backend/src/queue/queue.service.ts`, `admin-queue.controller.ts` |
+| Queue recovery runbook | `docs/QUEUE-OPERATIONS.md` |
 | Status poll / ASP retry for source systems | `backend/src/invoices/invoices.controller.ts` |
 | Admin screens | `frontend/src/pages/` |
 | Source-system integration guide | `docs/SOURCE-SYSTEM-INTEGRATION-GUIDE.md` |
 
-Every tenant uses `GenericAspAdapter`. The provider name on the tenant (`aspProvider`) is a label. The URL that receives the JSON envelope is `aspBaseUrl`. The Peppol XML is inside `base64Document`.
+Invoice submit uses the registered Nest ASP adapter for the connection (e.g. `EvatraAdapter`). The provider code on the connection selects the adapter. The URL that receives the JSON envelope is the ASP API config base URL + submit path. The Peppol XML is inside `base64Document`.

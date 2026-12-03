@@ -1,0 +1,49 @@
+/// * ASP API endpoint config per environment (paths used by adapters).
+model AspProviderApiConfig {
+  id                       String                        @id @default(uuid()) @db.NVarChar(250)
+  aspProviderId            String                        @db.NVarChar(250)
+  environment              String                        @db.NVarChar(20)
+  baseUrl                  String?                       @db.NVarChar(500)
+  loginPath                String?                       @db.NVarChar(500)
+  invoiceSubmitPath        String?                       @db.NVarChar(500)
+  statusPath               String?                       @db.NVarChar(500)
+  timeoutMs                Int                           @default(30000)
+  isActive                 Boolean                       @default(true)
+  createdAt                DateTime                      @default(now())
+  updatedAt                DateTime                      @updatedAt
+  /// * HTTP method for invoice submit (GET/POST/PUT/PATCH).
+  httpMethod               String                        @default("POST") @db.NVarChar(10)
+  /// * Optional auth metadata for API config snapshots (custom adapters use their own protocol).
+  authType                 String                        @default("NONE") @db.NVarChar(40)
+  /// * Non-secret auth settings JSON (header names, credential key aliases, OAuth paths).
+  authConfigJson           String?                       @db.NVarChar(Max)
+  contentType              String                        @default("application/json") @db.NVarChar(100)
+  retryMaxAttempts         Int                           @default(0)
+  retryBackoffMs           Int                           @default(1000)
+  /// * Allowlisted header mapping JSON (no executable code).
+  headerMappingsJson       String?                       @db.NVarChar(Max)
+  /// * Allowlisted request body field mapping JSON.
+  requestMappingJson       String?                       @db.NVarChar(Max)
+  /// * Allowlisted response extraction / status mapping JSON.
+  responseMappingJson      String?                       @db.NVarChar(Max)
+  /// * Monotonic version; incremented when integration-affecting fields change.
+  configVersion            Int                           @default(1)
+  /// * Pointer to ACTIVE immutable version row id (no FK — avoids circular migrate).
+  activeVersionId          String?                       @db.NVarChar(250)
+  /// *
+  ///    * HTTP method for status polling (GET/POST/PUT/PATCH/DELETE).
+  ///    * Defaults to GET for backward compatibility with existing configs.
+  statusHttpMethod         String                        @default("GET") @db.NVarChar(10)
+  /// * Content-Type for status polling request body (when method is not GET).
+  statusContentType        String                        @default("application/json") @db.NVarChar(100)
+  /// * Allowlisted status-poll header mapping JSON (separate from submit).
+  statusHeaderMappingsJson String?                       @db.NVarChar(Max)
+  /// * Allowlisted status-poll request body/query mapping JSON.
+  statusRequestMappingJson String?                       @db.NVarChar(Max)
+  versions                 AspProviderApiConfigVersion[]
+  aspProvider              AspProvider                   @relation(fields: [aspProviderId], references: [id], onUpdate: NoAction)
+  configAudits             AspProviderConfigAudit[]
+
+  @@unique([aspProviderId, environment])
+  @@map("asp_provider_api_configs")
+}

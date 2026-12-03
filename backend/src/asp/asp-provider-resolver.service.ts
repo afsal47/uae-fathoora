@@ -1,10 +1,19 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { AspProviderAdapter } from './asp.types';
+import {
+  ADAPTER_MODE,
+  AspProviderAdapter,
+  isHubLocalAdapterCode,
+} from './asp.types';
 import { EvatraAdapter } from './providers/evatra/evatra.adapter';
-import { MockAspBAdapter } from './providers/mock-asp-b/mock-asp-b.adapter';
+import { HubIngestAdapter } from './providers/hub-ingest/hub-ingest.adapter';
+
+export type ResolveAdapterOptions = {
+  /** AspProvider.adapterMode from DB (CUSTOM only). */
+  adapterMode?: string | null;
+};
 
 /**
- * Selects a registered NestJS adapter by provider code from the ASP connection.
+ * Selects a registered NestJS custom adapter by provider code.
  * Never trust provider codes from untrusted invoice request bodies.
  */
 @Injectable()
@@ -13,36 +22,69 @@ export class AspProviderResolverService {
 
   constructor(
     private readonly evatraAdapter: EvatraAdapter,
-    private readonly mockAspBAdapter: MockAspBAdapter,
+    private readonly hubIngestAdapter: HubIngestAdapter,
   ) {
     this.adapters = new Map<string, AspProviderAdapter>([
       ['EVATRA', this.evatraAdapter],
       ['GENERIC', this.evatraAdapter], // legacy label → EVATRA
-      ['MOCK_ASP_B', this.mockAspBAdapter],
+      ['HUB_INGEST', this.hubIngestAdapter],
     ]);
   }
 
-  resolve(providerCode: string): AspProviderAdapter {
+  resolve(
+    providerCode: string,
+    _options: ResolveAdapterOptions = {},
+  ): AspProviderAdapter {
     const code = (providerCode ?? '').trim().toUpperCase();
     if (!code) {
       throw new BadRequestException('ASP provider code is required.');
     }
 
-    const adapter = this.adapters.get(code);
-    if (!adapter) {
-      throw new BadRequestException(
-        `No registered backend adapter for ASP provider "${code}". ` +
-          `Activating a provider in ASP Provider Master does not implement its API.`,
-      );
+    const custom = this.adapters.get(code);
+    if (custom) {
+      return custom;
     }
-    return adapter;
+
+    throw new BadRequestException(
+      `No registered backend adapter for ASP provider "${code}". ` +
+        `Implement a custom Nest adapter and register it, then set up the adapter in Admin. ` +
+        `Available: ${this.listRegisteredCodes().join(', ')}.`,
+    );
   }
 
   listRegisteredCodes(): string[] {
     return [...this.adapters.keys()].filter((c) => c !== 'GENERIC');
   }
 
-  isRegistered(providerCode: string): boolean {
+  /** Catalog of Nest-registered custom adapters for admin setup UI. */
+  listCustomAdapterCatalog(): Array<{
+    code: string;
+    name: string;
+    adapterMode: typeof ADAPTER_MODE.CUSTOM;
+    hubLocal: boolean;
+  }> {
+    const labels: Record<string, string> = {
+      EVATRA: 'EVATRA',
+      HUB_INGEST: 'Hub Ingest (in-hub only)',
+    };
+    return this.listRegisteredCodes().map((code) => ({
+      code,
+      name: labels[code] ?? code,
+      adapterMode: ADAPTER_MODE.CUSTOM,
+      hubLocal: this.isHubLocalAdapter(code),
+    }));
+  }
+
+  isRegistered(providerCode: string, _adapterMode?: string | null): boolean {
     return this.adapters.has((providerCode ?? '').trim().toUpperCase());
+  }
+
+  isCustomAdapter(providerCode: string): boolean {
+    return this.adapters.has((providerCode ?? '').trim().toUpperCase());
+  }
+
+  /** True for in-hub test adapters that never call an external ASP baseUrl. */
+  isHubLocalAdapter(providerCode: string): boolean {
+    return isHubLocalAdapterCode(providerCode);
   }
 }

@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { Integration, Invoice, InvoiceLine, Prisma, Tenant } from '@prisma/client';
 import { AspConnectionResolverService } from '../asp/asp-connection-resolver.service';
+import { SubmissionPinService } from '../asp/config-versioning/submission-pin.service';
 import {
   buildPintAePayload,
   normalizeLegalRegistration,
@@ -55,6 +56,7 @@ export class InvoicesService {
     private readonly prisma: PrismaService,
     private readonly queueService: QueueService,
     private readonly aspConnectionResolver: AspConnectionResolverService,
+    private readonly submissionPins: SubmissionPinService,
   ) {}
 
   async create(createInvoiceDto: CreateInvoiceDto) {
@@ -173,12 +175,27 @@ export class InvoicesService {
     });
     const aspConnectionId = connection.id;
 
+    // Pin config / connection / PINT rule pack at enqueue so Admin updates
+    // cannot change in-flight processing for this invoice.
+    const pins = await this.submissionPins.resolvePinsForEnqueue({
+      aspConnectionId,
+      documentType: resolvedDocumentType,
+    });
+
     const invoice = await this.prisma.invoice.create({
       data: {
         tenantId: tenant.id,
         integrationId: integration.id,
         legalEntityId,
         aspConnectionId,
+        aspApiConfigVersionId: pins.aspApiConfigVersionId,
+        aspConnectionVersionId: pins.aspConnectionVersionId,
+        pintRulePackId: pins.pintRulePackId,
+        pintAeRelease: pins.pintAeRelease,
+        customizationId: pins.customizationId,
+        profileId: pins.profileId,
+        aspApiConfigId: pins.aspApiConfigId,
+        aspConfigVersion: pins.aspConfigVersion,
         sourceSystem: createInvoiceDto.sourceSystem,
         sourceDocumentId: createInvoiceDto.sourceDocumentId,
         idempotencyKey: createInvoiceDto.idempotencyKey,
@@ -188,7 +205,10 @@ export class InvoicesService {
         status: INVOICE_STATUS.QUEUED,
         hubProcessingStatus: HUB_PROCESSING_STATUS.QUEUED,
         issueDate: new Date(createInvoiceDto.issueDate),
-        currencyCode: createInvoiceDto.currencyCode ?? 'AED',
+        // Omit when absent so Prisma @default applies (not silent JS hardcodes).
+        ...(createInvoiceDto.currencyCode?.trim()
+          ? { currencyCode: createInvoiceDto.currencyCode.trim() }
+          : {}),
         sellerName: createInvoiceDto.seller.name,
         sellerTrn: createInvoiceDto.seller.trn,
         sellerAddressLine1: createInvoiceDto.seller.address?.line1,
@@ -196,7 +216,9 @@ export class InvoicesService {
         sellerCity: createInvoiceDto.seller.address?.city,
         sellerState: createInvoiceDto.seller.address?.state,
         sellerPostalCode: createInvoiceDto.seller.address?.postalCode,
-        sellerCountryCode: createInvoiceDto.seller.address?.countryCode ?? 'AE',
+        ...(createInvoiceDto.seller.address?.countryCode?.trim()
+          ? { sellerCountryCode: createInvoiceDto.seller.address.countryCode.trim() }
+          : {}),
         buyerName: createInvoiceDto.buyer.name,
         buyerTrn: createInvoiceDto.buyer.trn,
         buyerAddressLine1: createInvoiceDto.buyer.address?.line1,
@@ -204,7 +226,9 @@ export class InvoicesService {
         buyerCity: createInvoiceDto.buyer.address?.city,
         buyerState: createInvoiceDto.buyer.address?.state,
         buyerPostalCode: createInvoiceDto.buyer.address?.postalCode,
-        buyerCountryCode: createInvoiceDto.buyer.address?.countryCode ?? 'AE',
+        ...(createInvoiceDto.buyer.address?.countryCode?.trim()
+          ? { buyerCountryCode: createInvoiceDto.buyer.address.countryCode.trim() }
+          : {}),
         subtotalAmount: new Prisma.Decimal(subtotalAmount),
         taxAmount: new Prisma.Decimal(taxAmount),
         totalAmount: new Prisma.Decimal(totalAmount),
@@ -251,6 +275,9 @@ export class InvoicesService {
       tenantId: tenant.id,
       legalEntityId,
       aspConnectionId,
+      aspApiConfigVersionId: pins.aspApiConfigVersionId,
+      aspConnectionVersionId: pins.aspConnectionVersionId,
+      pintRulePackId: pins.pintRulePackId,
     });
 
     return invoice;
@@ -376,11 +403,21 @@ export class InvoicesService {
         tenant: true,
         integration: true,
         lines: { orderBy: { lineNumber: 'asc' } },
+        submissions: {
+          where: { xml: { not: null } },
+          orderBy: { attemptNo: 'desc' },
+          take: 1,
+        },
       },
     });
 
     if (!invoice) {
       throw new NotFoundException(`Invoice ${id} was not found.`);
+    }
+
+    const archivedXml = invoice.submissions[0]?.xml?.trim();
+    if (archivedXml) {
+      return archivedXml;
     }
 
     const storedXml = extractStoredSubmissionXml(invoice.aspPayload);

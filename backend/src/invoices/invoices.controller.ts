@@ -185,16 +185,17 @@ export class InvoicesController {
     return this.invoiceProcessingService.syncAspStatus(id);
   }
 
-  @Post(':id/asp-retry')
+  @Post(':id/reconcile-submission')
   @ApiOperation({
-    summary: 'Retry ASP Peppol TDD for this invoice trackingId',
+    summary:
+      'Reconcile an ambiguous ASP submission (SUBMISSION_UNKNOWN) via ASP status lookup — no blind resubmit',
   })
-  async aspRetry(
+  async reconcileSubmission(
     @Req() req: AuthedRequest,
     @Param('id', ParseIntPipe) id: number,
   ) {
     await this.invoicesService.findOneForIntegration(req.integration.id, id);
-    return this.invoiceProcessingService.retryAsp(id);
+    return this.invoiceProcessingService.reconcileAmbiguousSubmission(id);
   }
 
   private assertBodyMatchesAuth(req: AuthedRequest, dto: CreateInvoiceDto) {

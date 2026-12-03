@@ -1,0 +1,24 @@
+/// * Immutable tenant ASP connection revision (no secret values).
+model AspConnectionVersion {
+  id                 String              @id @default(uuid()) @db.NVarChar(250)
+  aspConnectionId    String              @db.NVarChar(250)
+  version            Int
+  status             String              @default("ACTIVE") @db.NVarChar(20)
+  aspProviderId      String              @db.NVarChar(250)
+  environment        String              @db.NVarChar(20)
+  connectionStatus   String              @db.NVarChar(20)
+  credentialKeysJson String              @db.NVarChar(Max)
+  credentialRevision Int
+  metaJson           String?             @db.NVarChar(Max)
+  createdBy          String              @db.NVarChar(200)
+  activatedAt        DateTime?
+  retiredAt          DateTime?
+  createdAt          DateTime            @default(now())
+  aspConnection      AspConnection       @relation(fields: [aspConnectionId], references: [id], onUpdate: NoAction)
+  submissions        InvoiceSubmission[]
+  invoices           Invoice[]           @relation("InvoiceConnectionVersion")
+
+  @@unique([aspConnectionId, version])
+  @@index([aspConnectionId, status])
+  @@map("asp_connection_versions")
+}

@@ -1,0 +1,16 @@
+/// * Immutable audit trail for ASP provider / API config changes.
+model AspProviderConfigAudit {
+  id            String                @id @default(uuid()) @db.NVarChar(250)
+  aspProviderId String                @db.NVarChar(250)
+  apiConfigId   String?               @db.NVarChar(250)
+  action        String                @db.NVarChar(50)
+  actor         String                @db.NVarChar(200)
+  beforeJson    String?               @db.NVarChar(Max)
+  afterJson     String?               @db.NVarChar(Max)
+  createdAt     DateTime              @default(now())
+  apiConfig     AspProviderApiConfig? @relation(fields: [apiConfigId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  aspProvider   AspProvider           @relation(fields: [aspProviderId], references: [id], onUpdate: NoAction)
+
+  @@index([aspProviderId, createdAt])
+  @@map("asp_provider_config_audits")
+}

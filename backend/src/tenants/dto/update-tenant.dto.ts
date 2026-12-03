@@ -29,4 +29,31 @@ export class UpdateTenantDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Evatra ASP invoiceType (e.g. UAE_PINT)',
+    example: 'UAE_PINT',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  aspInvoiceType?: string;
+
+  @ApiPropertyOptional({
+    description: 'Evatra ASP businessType (e.g. B2B, B2C)',
+    example: 'B2B',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  aspBusinessType?: string;
+
+  @ApiPropertyOptional({
+    description: 'Evatra ASP invoiceSource (e.g. ERP)',
+    example: 'ERP',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  aspInvoiceSource?: string;
 }

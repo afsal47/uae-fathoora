@@ -4,7 +4,9 @@ import "dotenv/config";
 import { defineConfig } from "prisma/config";
 
 export default defineConfig({
-  schema: "prisma",
+  // Use the combined schema.prisma (models also kept as separate files under prisma/models).
+  // Point at the file (not the folder) so models/*.prisma are not loaded twice.
+  schema: "prisma/schema.prisma",
   migrations: {
     path: "prisma/migrations",
   },

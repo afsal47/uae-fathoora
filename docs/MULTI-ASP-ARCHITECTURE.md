@@ -20,22 +20,23 @@ IBMS / ASIB / Other ERP
  AspConnectionResolver (ACTIVE SENDING connection required)
           |
           v
- AspProviderResolver (by provider code on connection)
+ AspProviderResolver (by registered Nest adapter code)
      +-----------+------------+
      |                        |
      v                        v
- EvatraAdapter           MockAspBAdapter (scaffold)
+ EvatraAdapter           HubIngestAdapter
      |                        |
      v                        v
-  EVATRA API              test fixture only
+  EVATRA API           source→hub only
+                       (no ASP outbound)
 ```
 
 ## Professional setup order (admin)
 
 1. **Tenant** — company account only (`CITY_MARINE`). No ASP credentials here.
 2. **Legal entities** — one per TRN/company (`CM_DXB`, `CM_IND`). Mark one default if needed.
-3. **ASP Providers** — master + API config (SANDBOX/PRODUCTION). Ready only if adapter is implemented **and** status is ACTIVE.
-4. **ASP Connections** — per legal entity: provider, environment, encrypted API key/email, activate one SENDING connection.
+3. **ASP Adapters** — setup registered custom adapter (EVATRA / HUB_INGEST) + API endpoints (SANDBOX/PRODUCTION). Ready only if ACTIVE.
+4. **ASP Connections** — per legal entity: pick adapter from dropdown, environment, encrypted credentials, activate one SENDING connection.
 5. **Integrations** — source system (`IBMS_DXB`) linked to the correct legal entity; copy API key/secret to the ERP.
 
 ### Multi-company from one ERP (e.g. IBMS Dubai + India)

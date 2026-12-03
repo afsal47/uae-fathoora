@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { AdminOpsModule } from './admin-ops/admin-ops.module';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { AuthModule } from './auth/auth.module';
@@ -24,6 +25,7 @@ import { LegalEntitiesModule } from './legal-entities/legal-entities.module';
     AspApiConfigsModule,
     AspConnectionsModule,
     LegalEntitiesModule,
+    AdminOpsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

@@ -30,9 +30,10 @@ export class AspProvidersController {
     return this.service.findAll();
   }
 
-  @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.service.findOne(id);
+  /** Nest-registered custom adapters for setup UI (must be before :id). */
+  @Get('adapters')
+  listAdapters() {
+    return this.service.listAdapters();
   }
 
   @Patch(':id')

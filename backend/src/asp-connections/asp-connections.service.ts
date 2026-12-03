@@ -3,9 +3,14 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import { SecretsCryptoService } from '../auth/secrets-crypto.service';
 import { AspConnectionResolverService } from '../asp/asp-connection-resolver.service';
 import { AspProviderResolverService } from '../asp/asp-provider-resolver.service';
+import {
+  buildConnectionVersionMeta,
+  publicConnectionAudit,
+} from '../asp/config-versioning/version-snapshot.helpers';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateAspConnectionDto } from './dto/create-asp-connection.dto';
 import { UpdateAspConnectionDto } from './dto/update-asp-connection.dto';
@@ -39,7 +44,7 @@ export class AspConnectionsService {
 
     const status = dto.status ?? 'INACTIVE';
     if (status === 'ACTIVE') {
-      if (!this.providerResolver.isRegistered(provider.code)) {
+      if (!this.providerResolver.isRegistered(provider.code, provider.adapterMode)) {
         throw new BadRequestException(
           `Cannot activate connection: provider ${provider.code} has no registered backend adapter.`,
         );
@@ -51,29 +56,97 @@ export class AspConnectionsService {
       );
     }
 
-    const connection = await this.prisma.aspConnection.create({
-      data: {
-        tenantId,
-        legalEntityId: dto.legalEntityId,
-        aspProviderId: dto.aspProviderId,
-        environment: dto.environment,
-        status,
-        credentials: dto.credentials
-          ? {
-              create: Object.entries(dto.credentials)
-                .filter(([, v]) => typeof v === 'string' && v.trim())
-                .map(([key, value]) => ({
+    const actor = 'admin';
+    const credentialEntries = dto.credentials
+      ? Object.entries(dto.credentials).filter(
+          ([, v]) => typeof v === 'string' && v.trim(),
+        )
+      : [];
+    const credentialKeys = credentialEntries.map(([key]) => key);
+
+    const connection = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.aspConnection.create({
+        data: {
+          tenantId,
+          legalEntityId: dto.legalEntityId,
+          aspProviderId: dto.aspProviderId,
+          environment: dto.environment,
+          status,
+          connectionVersion: 1,
+          credentialRevision: credentialKeys.length ? 1 : 1,
+          credentials: credentialEntries.length
+            ? {
+                create: credentialEntries.map(([key, value]) => ({
                   key,
                   valueEncrypted: this.secrets.encrypt(value.trim())!,
                 })),
-            }
-          : undefined,
-      },
-      include: {
-        aspProvider: true,
-        legalEntity: true,
-        credentials: true,
-      },
+              }
+            : undefined,
+        },
+        include: {
+          aspProvider: true,
+          legalEntity: true,
+          credentials: true,
+        },
+      });
+
+      const meta = buildConnectionVersionMeta({
+        aspProviderId: created.aspProviderId,
+        environment: created.environment,
+        connectionStatus: created.status,
+        credentialKeys,
+        credentialRevision: created.credentialRevision,
+      });
+
+      const versionRow = await tx.aspConnectionVersion.create({
+        data: {
+          id: randomUUID(),
+          aspConnectionId: created.id,
+          version: 1,
+          status: 'ACTIVE',
+          aspProviderId: created.aspProviderId,
+          environment: created.environment,
+          connectionStatus: created.status,
+          credentialKeysJson: meta.credentialKeysJson,
+          credentialRevision: created.credentialRevision,
+          metaJson: meta.metaJson,
+          createdBy: actor,
+          activatedAt: new Date(),
+        },
+      });
+
+      const withVersion = await tx.aspConnection.update({
+        where: { id: created.id },
+        data: { activeVersionId: versionRow.id },
+        include: {
+          aspProvider: true,
+          legalEntity: true,
+          credentials: true,
+        },
+      });
+
+      await tx.aspConnectionAudit.create({
+        data: {
+          id: randomUUID(),
+          aspConnectionId: created.id,
+          action: 'CONNECTION_CREATED',
+          actor,
+          beforeJson: null,
+          afterJson: JSON.stringify(
+            publicConnectionAudit({
+              id: withVersion.id,
+              aspProviderId: withVersion.aspProviderId,
+              environment: withVersion.environment,
+              status: withVersion.status,
+              connectionVersion: withVersion.connectionVersion,
+              credentialRevision: withVersion.credentialRevision,
+              credentialKeys,
+            }),
+          ),
+        },
+      });
+
+      return withVersion;
     });
 
     return this.maskConnection(connection);
@@ -126,9 +199,15 @@ export class AspConnectionsService {
 
     const nextEnvironment = dto.environment ?? existing.environment;
     const nextStatus = dto.status ?? existing.status;
+    const actor = 'admin';
 
     if (nextStatus === 'ACTIVE') {
-      if (!this.providerResolver.isRegistered(existing.aspProvider.code)) {
+      if (
+        !this.providerResolver.isRegistered(
+          existing.aspProvider.code,
+          existing.aspProvider.adapterMode,
+        )
+      ) {
         throw new BadRequestException(
           `Cannot activate connection: provider ${existing.aspProvider.code} has no registered backend adapter.`,
         );
@@ -141,10 +220,30 @@ export class AspConnectionsService {
       );
     }
 
+    const credentialUpdates = dto.credentials
+      ? Object.entries(dto.credentials).filter(
+          ([, value]) => typeof value === 'string' && value.trim(),
+        )
+      : [];
+    const credentialsChanged = credentialUpdates.length > 0;
+    const envOrStatusChanged =
+      nextEnvironment !== existing.environment || nextStatus !== existing.status;
+    const shouldBumpVersion = credentialsChanged || envOrStatusChanged;
+
+    const beforeKeys = existing.credentials.map((c) => c.key);
+    const beforeAudit = publicConnectionAudit({
+      id: existing.id,
+      aspProviderId: existing.aspProviderId,
+      environment: existing.environment,
+      status: existing.status,
+      connectionVersion: existing.connectionVersion,
+      credentialRevision: existing.credentialRevision,
+      credentialKeys: beforeKeys,
+    });
+
     const updated = await this.prisma.$transaction(async (tx) => {
-      if (dto.credentials) {
-        for (const [key, value] of Object.entries(dto.credentials)) {
-          if (typeof value !== 'string' || !value.trim()) continue;
+      if (credentialsChanged) {
+        for (const [key, value] of credentialUpdates) {
           const encrypted = this.secrets.encrypt(value.trim())!;
           await tx.aspCredential.upsert({
             where: {
@@ -160,13 +259,26 @@ export class AspConnectionsService {
         }
       }
 
-      return tx.aspConnection.update({
+      const nextCredentialRevision = credentialsChanged
+        ? existing.credentialRevision + 1
+        : existing.credentialRevision;
+      const nextConnectionVersion = shouldBumpVersion
+        ? existing.connectionVersion + 1
+        : existing.connectionVersion;
+
+      const row = await tx.aspConnection.update({
         where: { id },
         data: {
           ...(dto.environment !== undefined
             ? { environment: dto.environment }
             : {}),
           ...(dto.status !== undefined ? { status: dto.status } : {}),
+          ...(shouldBumpVersion
+            ? {
+                connectionVersion: nextConnectionVersion,
+                credentialRevision: nextCredentialRevision,
+              }
+            : {}),
         },
         include: {
           aspProvider: true,
@@ -174,6 +286,76 @@ export class AspConnectionsService {
           credentials: true,
         },
       });
+
+      if (shouldBumpVersion) {
+        await tx.aspConnectionVersion.updateMany({
+          where: { aspConnectionId: id, status: 'ACTIVE' },
+          data: { status: 'RETIRED', retiredAt: new Date() },
+        });
+
+        const keys = row.credentials.map((c) => c.key);
+        const meta = buildConnectionVersionMeta({
+          aspProviderId: row.aspProviderId,
+          environment: row.environment,
+          connectionStatus: row.status,
+          credentialKeys: keys,
+          credentialRevision: row.credentialRevision,
+        });
+
+        const versionRow = await tx.aspConnectionVersion.create({
+          data: {
+            id: randomUUID(),
+            aspConnectionId: id,
+            version: nextConnectionVersion,
+            status: 'ACTIVE',
+            aspProviderId: row.aspProviderId,
+            environment: row.environment,
+            connectionStatus: row.status,
+            credentialKeysJson: meta.credentialKeysJson,
+            credentialRevision: row.credentialRevision,
+            metaJson: meta.metaJson,
+            createdBy: actor,
+            activatedAt: new Date(),
+          },
+        });
+
+        await tx.aspConnection.update({
+          where: { id },
+          data: { activeVersionId: versionRow.id },
+        });
+
+        await tx.aspConnectionAudit.create({
+          data: {
+            id: randomUUID(),
+            aspConnectionId: id,
+            action: credentialsChanged
+              ? 'CONNECTION_CREDENTIALS_UPDATED'
+              : 'CONNECTION_UPDATED',
+            actor,
+            beforeJson: JSON.stringify(beforeAudit),
+            afterJson: JSON.stringify(
+              publicConnectionAudit({
+                id: row.id,
+                aspProviderId: row.aspProviderId,
+                environment: row.environment,
+                status: row.status,
+                connectionVersion: nextConnectionVersion,
+                credentialRevision: nextCredentialRevision,
+                credentialKeys: keys,
+              }),
+            ),
+          },
+        });
+
+        return {
+          ...row,
+          activeVersionId: versionRow.id,
+          connectionVersion: nextConnectionVersion,
+          credentialRevision: nextCredentialRevision,
+        };
+      }
+
+      return row;
     });
 
     return this.maskConnection(updated);
@@ -199,7 +381,11 @@ export class AspConnectionsService {
       connection,
       tenant,
     );
-    const adapter = this.providerResolver.resolve(runtime.providerCode);
+    const adapter = this.providerResolver.resolve(runtime.providerCode, {
+      adapterMode:
+        (connection.aspProvider as { adapterMode?: string }).adapterMode ??
+        runtime.integrationConfig?.adapterMode,
+    });
     if (!adapter.testConnection) {
       throw new BadRequestException(
         `Provider ${runtime.providerCode} does not support connection tests.`,
@@ -219,7 +405,6 @@ export class AspConnectionsService {
       ok: result.ok,
       message: result.message,
       testedAt: new Date().toISOString(),
-      // Never return credentials or tokens
     };
   }
 
@@ -252,17 +437,25 @@ export class AspConnectionsService {
   private maskConnection<
     T extends {
       credentials?: Array<{ key: string; valueEncrypted: string }>;
-      aspProvider?: { code: string };
+      aspProvider?: { code: string; adapterMode?: string | null };
+      connectionVersion?: number;
+      credentialRevision?: number;
+      activeVersionId?: string | null;
     },
   >(connection: T) {
     const { credentials, ...rest } = connection;
     return {
       ...rest,
       adapterRegistered: connection.aspProvider
-        ? this.providerResolver.isRegistered(connection.aspProvider.code)
+        ? this.providerResolver.isRegistered(
+            connection.aspProvider.code,
+            connection.aspProvider.adapterMode,
+          )
         : false,
       credentialKeys: (credentials ?? []).map((c) => c.key),
-      // Never expose decrypted or encrypted secret values
+      connectionVersion: connection.connectionVersion ?? 1,
+      credentialRevision: connection.credentialRevision ?? 1,
+      activeVersionId: connection.activeVersionId ?? null,
     };
   }
 }

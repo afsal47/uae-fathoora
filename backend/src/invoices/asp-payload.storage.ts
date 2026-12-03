@@ -1,6 +1,6 @@
 /**
  * Durable ASP payload envelope.
- * Keeps source-system Peppol pass-through intact across submit/requeue,
+ * Keeps source-system Peppol pass-through intact across submit,
  * while optionally recording the last ASP submission payload for audit.
  */
 

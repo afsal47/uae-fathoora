@@ -1,0 +1,32 @@
+/// *
+///  * ASP connection for a legal entity.
+///  * Business rule: at most one ACTIVE connection per (legalEntityId, environment).
+model AspConnection {
+  id                 String                 @id @default(uuid()) @db.NVarChar(250)
+  tenantId           String                 @db.NVarChar(250)
+  legalEntityId      String                 @db.NVarChar(250)
+  aspProviderId      String                 @db.NVarChar(250)
+  environment        String                 @db.NVarChar(20)
+  status             String                 @default("INACTIVE") @db.NVarChar(20)
+  lastTestAt         DateTime?
+  lastTestStatus     String?                @db.NVarChar(50)
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
+  /// * Monotonic connection revision (credential/env/status changes).
+  connectionVersion  Int                    @default(1)
+  /// * Credential revision counter — secrets stay in asp_credentials only.
+  credentialRevision Int                    @default(1)
+  /// * Pointer to ACTIVE connection version row id (no FK).
+  activeVersionId    String?                @db.NVarChar(250)
+  audits             AspConnectionAudit[]
+  versions           AspConnectionVersion[]
+  aspProvider        AspProvider            @relation(fields: [aspProviderId], references: [id], onUpdate: NoAction)
+  legalEntity        LegalEntity            @relation(fields: [legalEntityId], references: [id], onUpdate: NoAction)
+  tenant             Tenant                 @relation(fields: [tenantId], references: [id], onUpdate: NoAction)
+  credentials        AspCredential[]
+  invoices           Invoice[]
+
+  @@index([tenantId, status])
+  @@index([legalEntityId, environment, status])
+  @@map("asp_connections")
+}

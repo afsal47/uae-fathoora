@@ -11,12 +11,31 @@ function trackingIdOf(inv: Invoice) {
   return inv.aspMessageId?.trim() || inv.aspReferenceId?.trim() || '';
 }
 
+function documentUuidOf(inv: Invoice) {
+  const fromPayload = inv.sourcePayload?.documentUuid;
+  return typeof fromPayload === 'string' ? fromPayload.trim() : '';
+}
+
 function apiErrorMessage(error: unknown) {
   if (error && typeof error === 'object' && 'response' in error) {
-    const response = (error as { response?: { data?: { message?: string | string[] } } }).response;
+    const response = (
+      error as {
+        response?: {
+          data?: {
+            message?: string | string[];
+            code?: string;
+          };
+        };
+      }
+    ).response;
     const message = response?.data?.message;
-    if (Array.isArray(message)) return message.join(', ');
-    if (typeof message === 'string' && message.trim()) return message;
+    const code = response?.data?.code;
+    if (Array.isArray(message)) {
+      return code ? `${code}: ${message.join(', ')}` : message.join(', ');
+    }
+    if (typeof message === 'string' && message.trim()) {
+      return code ? `${code}: ${message}` : message;
+    }
   }
   if (error instanceof Error && error.message) return error.message;
   return 'Request failed.';
@@ -715,9 +734,11 @@ export default function InvoicesPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [page, setPage] = useState(1);
   const [viewing, setViewing] = useState<Invoice | null>(null);
-  const [actionBusy, setActionBusy] = useState<'sync' | null>(null);
+  const [actionBusy, setActionBusy] = useState<'sync' | 'attach' | 'reconcile' | null>(null);
   const [refreshingId, setRefreshingId] = useState<number | null>(null);
   const [actionError, setActionError] = useState('');
+  const [actionSuccess, setActionSuccess] = useState('');
+  const [trackingIdInput, setTrackingIdInput] = useState('');
   const [listError, setListError] = useState('');
 
   const loadList = async (mode: 'initial' | 'refresh' = 'initial') => {
@@ -788,7 +809,10 @@ export default function InvoicesPage() {
   const rangeEnd = Math.min(pageStart + PAGE_SIZE, filteredInvoices.length);
 
   const trackingId = viewing ? trackingIdOf(viewing) : '';
-  const canSync = Boolean(trackingId);
+  const documentUuid = viewing ? documentUuidOf(viewing) : '';
+  const isUnresolved = viewing?.status === 'SUBMISSION_UNKNOWN';
+  const canSync = Boolean(trackingId) && !isUnresolved;
+  const canReconcileUnknown = Boolean(isUnresolved && trackingId);
   const applyUpdatedInvoice = (updated: Invoice) => {
     setInvoices((rows) => rows.map((row) => (row.id === updated.id ? updated : row)));
     setViewing((current) => (current?.id === updated.id ? updated : current));
@@ -796,7 +820,9 @@ export default function InvoicesPage() {
 
   const openInvoice = (inv: Invoice) => {
     setActionError('');
+    setActionSuccess('');
     setActionBusy(null);
+    setTrackingIdInput(trackingIdOf(inv));
     setViewing(inv);
   };
 
@@ -817,11 +843,15 @@ export default function InvoicesPage() {
       if (actionBusy || refreshingId !== null) return;
       setActionBusy('sync');
       setActionError('');
+      setActionSuccess('');
     }
 
     try {
       const updated = await invoiceApi.syncStatus(invoice.id);
       applyUpdatedInvoice(updated);
+      if (source === 'detail') {
+        setActionSuccess(`Status refreshed: ${updated.status}.`);
+      }
     } catch (error) {
       const message = apiErrorMessage(error);
       if (source === 'list') setListError(message);
@@ -829,6 +859,68 @@ export default function InvoicesPage() {
     } finally {
       if (source === 'list') setRefreshingId(null);
       else setActionBusy(null);
+    }
+  };
+
+  const attachTrackingId = async () => {
+    if (!viewing || viewing.status !== 'SUBMISSION_UNKNOWN') return;
+    if (actionBusy || refreshingId !== null) return;
+    const nextId = trackingIdInput.trim();
+    if (!nextId) {
+      setActionError('Enter the ASP tracking ID from the provider portal.');
+      setActionSuccess('');
+      return;
+    }
+
+    setActionBusy('attach');
+    setActionError('');
+    setActionSuccess('');
+    try {
+      const updated = await invoiceApi.attachTrackingId(viewing.id, {
+        trackingId: nextId,
+      });
+      applyUpdatedInvoice(updated);
+      setTrackingIdInput(trackingIdOf(updated) || nextId);
+      if (updated.status === 'SUBMISSION_UNKNOWN') {
+        setActionSuccess(
+          `Tracking ID saved. ASP still could not confirm the outcome — invoice remains unresolved. Automatic resubmit stays blocked.`,
+        );
+      } else {
+        setActionSuccess(`Tracking ID attached and reconciled to ${updated.status}.`);
+      }
+    } catch (error) {
+      setActionError(apiErrorMessage(error));
+    } finally {
+      setActionBusy(null);
+    }
+  };
+
+  const reconcileUnknown = async () => {
+    if (!viewing || viewing.status !== 'SUBMISSION_UNKNOWN') return;
+    if (actionBusy || refreshingId !== null) return;
+    if (!trackingIdOf(viewing)) {
+      setActionError('Attach an ASP tracking ID before reconciling.');
+      setActionSuccess('');
+      return;
+    }
+
+    setActionBusy('reconcile');
+    setActionError('');
+    setActionSuccess('');
+    try {
+      const updated = await invoiceApi.reconcileSubmission(viewing.id);
+      applyUpdatedInvoice(updated);
+      if (updated.status === 'SUBMISSION_UNKNOWN') {
+        setActionSuccess(
+          'Reconcile ran, but ASP could not confirm the outcome. Invoice remains unresolved; automatic resubmit stays blocked.',
+        );
+      } else {
+        setActionSuccess(`Reconciled successfully to ${updated.status}.`);
+      }
+    } catch (error) {
+      setActionError(apiErrorMessage(error));
+    } finally {
+      setActionBusy(null);
     }
   };
 
@@ -924,7 +1016,8 @@ export default function InvoicesPage() {
                 </thead>
                 <tbody>
                   {pageRows.map((inv) => {
-                    const canRefresh = Boolean(trackingIdOf(inv));
+                    const unresolved = inv.status === 'SUBMISSION_UNKNOWN';
+                    const canRefresh = Boolean(trackingIdOf(inv)) && !unresolved;
                     const isRowBusy = refreshingId === inv.id;
                     return (
                       <tr key={inv.id}>
@@ -944,24 +1037,26 @@ export default function InvoicesPage() {
                               type="button"
                               onClick={() => openInvoice(inv)}
                               className="btn-link"
-                              title="View invoice"
+                              title={unresolved ? 'Recover unresolved submission' : 'View invoice'}
                             >
-                              <Eye size={14} /> View
+                              <Eye size={14} /> {unresolved ? 'Recover' : 'View'}
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => void refreshStatus(inv, 'list')}
-                              className="btn-link"
-                              disabled={!canRefresh || isRowBusy || actionBusy !== null}
-                              title={
-                                canRefresh
-                                  ? 'Refresh status from this company ASP'
-                                  : 'Refresh needs an ASP tracking ID'
-                              }
-                            >
-                              <RefreshCw size={14} />
-                              {isRowBusy ? 'Working…' : 'Refresh'}
-                            </button>
+                            {!unresolved && (
+                              <button
+                                type="button"
+                                onClick={() => void refreshStatus(inv, 'list')}
+                                className="btn-link"
+                                disabled={!canRefresh || isRowBusy || actionBusy !== null}
+                                title={
+                                  canRefresh
+                                    ? 'Refresh status from this company ASP'
+                                    : 'Refresh needs an ASP tracking ID'
+                                }
+                              >
+                                <RefreshCw size={14} />
+                                {isRowBusy ? 'Working…' : 'Refresh'}
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1004,45 +1099,124 @@ export default function InvoicesPage() {
       <Modal
         open={viewing !== null}
         title={viewing ? `Invoice ${viewing.invoiceNumber}` : 'Invoice'}
-        description={
-          viewing
-            ? `${tenantById.get(viewing.tenantId)?.code ?? '—'} · ${viewing.sellerName} → ${viewing.buyerName}`
-            : undefined
-        }
         onClose={() => {
           if (actionBusy) return;
           setViewing(null);
           setActionError('');
+          setActionSuccess('');
+          setTrackingIdInput('');
         }}
         size="xl"
       >
         {viewing && (
           <div>
-            <div className="mb-4 flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={!canSync || actionBusy !== null || refreshingId !== null}
-                onClick={() => void refreshStatus(viewing, 'detail')}
-                title={
-                  canSync
-                    ? `Refresh status from ASP for trackingId ${trackingId}`
-                    : 'Refresh needs an ASP trackingId from a prior submit'
-                }
-              >
-                <RefreshCw size={14} />
-                {actionBusy === 'sync' ? 'Refreshing…' : 'Refresh status'}
-              </button>
-              {trackingId ? (
-                <span className="text-xs text-[var(--color-ink-subtle)]">
-                  Tracking ID: <span className="font-mono text-[var(--color-ink)]">{trackingId}</span>
-                </span>
-              ) : (
-                <span className="text-xs text-[var(--color-ink-subtle)]">
-                  No ASP tracking ID yet — submit first, then refresh status.
-                </span>
-              )}
-            </div>
+            {isUnresolved ? (
+              <div className="mb-4 border border-amber-300 bg-amber-50 px-4 py-3">
+                <p className="text-sm font-semibold text-amber-950">
+                  Unresolved ASP submission
+                </p>
+                <p className="mt-1 text-sm text-amber-900">
+                  The Hub could not confirm whether the ASP accepted this invoice.
+                  Attach the ASP tracking ID from the provider portal, then reconcile.
+                  This never resubmits and never changes the document UUID.
+                </p>
+                {documentUuid ? (
+                  <p className="mt-2 text-xs text-amber-900">
+                    Document UUID:{' '}
+                    <span className="font-mono text-amber-950">{documentUuid}</span>
+                  </p>
+                ) : null}
+                {trackingId ? (
+                  <p className="mt-2 text-xs text-amber-900">
+                    Attached tracking ID:{' '}
+                    <span className="font-mono text-amber-950">{trackingId}</span>
+                  </p>
+                ) : (
+                  <p className="mt-2 text-xs text-amber-900">
+                    No ASP tracking ID attached yet.
+                  </p>
+                )}
+                <div className="mt-3 flex flex-wrap items-end gap-2">
+                  <div className="min-w-[16rem] flex-1">
+                    <label
+                      htmlFor="attach-tracking-id"
+                      className="field-label"
+                    >
+                      ASP tracking ID
+                    </label>
+                    <input
+                      id="attach-tracking-id"
+                      className="input font-mono text-sm"
+                      value={trackingIdInput}
+                      onChange={(e) => setTrackingIdInput(e.target.value)}
+                      placeholder="Paste tracking ID from ASP portal"
+                      disabled={actionBusy !== null}
+                      maxLength={100}
+                      autoComplete="off"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={actionBusy !== null || refreshingId !== null || !trackingIdInput.trim()}
+                    onClick={() => void attachTrackingId()}
+                    title="Save tracking ID and reconcile via ASP status lookup"
+                  >
+                    {actionBusy === 'attach' ? 'Attaching…' : 'Attach & reconcile'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={
+                      !canReconcileUnknown ||
+                      actionBusy !== null ||
+                      refreshingId !== null
+                    }
+                    onClick={() => void reconcileUnknown()}
+                    title={
+                      canReconcileUnknown
+                        ? `Reconcile using trackingId ${trackingId}`
+                        : 'Attach a tracking ID first'
+                    }
+                  >
+                    <RefreshCw size={14} />
+                    {actionBusy === 'reconcile' ? 'Reconciling…' : 'Reconcile'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="mb-4 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={!canSync || actionBusy !== null || refreshingId !== null}
+                  onClick={() => void refreshStatus(viewing, 'detail')}
+                  title={
+                    canSync
+                      ? `Refresh status from ASP for trackingId ${trackingId}`
+                      : 'Refresh needs an ASP trackingId from a prior submit'
+                  }
+                >
+                  <RefreshCw size={14} />
+                  {actionBusy === 'sync' ? 'Refreshing…' : 'Refresh status'}
+                </button>
+                {trackingId ? (
+                  <span className="text-xs text-[var(--color-ink-subtle)]">
+                    Tracking ID:{' '}
+                    <span className="font-mono text-[var(--color-ink)]">{trackingId}</span>
+                  </span>
+                ) : (
+                  <span className="text-xs text-[var(--color-ink-subtle)]">
+                    No ASP tracking ID yet — submit first, then refresh status.
+                  </span>
+                )}
+              </div>
+            )}
+            {actionSuccess && (
+              <pre className="mb-4 border border-emerald-200 bg-emerald-50 px-4 py-3 whitespace-pre-wrap break-words font-sans text-sm text-emerald-800">
+                {actionSuccess}
+              </pre>
+            )}
             {actionError && (
               <pre className="mb-4 border border-red-200 bg-red-50 px-4 py-3 whitespace-pre-wrap break-words font-sans text-sm text-red-700">
                 {actionError}

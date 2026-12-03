@@ -1,0 +1,27 @@
+/// * Append-only archive of each ASP submission attempt (XML + version pins).
+model InvoiceSubmission {
+  id                     String                       @id @default(uuid()) @db.NVarChar(250)
+  invoiceId              Int
+  attemptNo              Int
+  status                 String                       @db.NVarChar(50)
+  aspApiConfigVersionId  String?                      @db.NVarChar(250)
+  aspConnectionVersionId String?                      @db.NVarChar(250)
+  pintRulePackId         String?                      @db.NVarChar(250)
+  customizationId        String?                      @db.NVarChar(200)
+  profileId              String?                      @db.NVarChar(200)
+  pintAeRelease          String?                      @db.NVarChar(20)
+  /// * Submitted XML (immutable for this attempt).
+  xml                    String?                      @db.NVarChar(Max)
+  payloadJson            String?                      @db.NVarChar(Max)
+  aspResponse            String?                      @db.NVarChar(Max)
+  errorMessage           String?                      @db.NVarChar(2000)
+  createdAt              DateTime                     @default(now())
+  aspApiConfigVersion    AspProviderApiConfigVersion? @relation(fields: [aspApiConfigVersionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  aspConnectionVersion   AspConnectionVersion?        @relation(fields: [aspConnectionVersionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  invoice                Invoice                      @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  pintRulePack           PintAeRulePack?              @relation(fields: [pintRulePackId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([invoiceId, attemptNo])
+  @@index([invoiceId, createdAt])
+  @@map("invoice_submissions")
+}

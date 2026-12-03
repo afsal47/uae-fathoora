@@ -1,6 +1,7 @@
 import {
   BadGatewayException,
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
@@ -11,15 +12,26 @@ import { Invoice } from '@prisma/client';
 import { Worker } from 'bullmq';
 import { AspConnectionResolverService } from '../asp/asp-connection-resolver.service';
 import { AspProviderResolverService } from '../asp/asp-provider-resolver.service';
+import { SubmissionPinService } from '../asp/config-versioning/submission-pin.service';
 import {
   AspRuntimeCredentials,
   AspSubmissionError,
   AspProviderAdapter,
 } from '../asp/asp.types';
-import { HUB_PROCESSING_STATUS } from '../asp/status/internal-status';
+import { randomUUID } from 'crypto';
+import {
+  ASP_SUBMISSION_STATUS,
+  HUB_PROCESSING_STATUS,
+} from '../asp/status/internal-status';
+import {
+  classifySubmissionFailure,
+  SUBMISSION_OUTCOME,
+} from '../asp/submission-outcome';
+import { AdminAuditService } from '../admin-ops/admin-audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { QueueJobPayload, QueueService } from '../queue/queue.service';
 import {
+  ASP_SUBMITTABLE_STATUSES,
   EVENT_TYPE,
   INVOICE_QUEUE_NAME,
   INVOICE_STATUS,
@@ -47,6 +59,8 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
     private readonly queueService: QueueService,
     private readonly aspProviderResolver: AspProviderResolverService,
     private readonly aspConnectionResolver: AspConnectionResolverService,
+    private readonly submissionPins: SubmissionPinService,
+    private readonly adminAudits: AdminAuditService,
   ) {}
 
   onModuleInit() {
@@ -73,13 +87,77 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
       },
       {
         connection,
+        concurrency: this.queueService.concurrency,
+        lockDuration: this.queueService.lockDurationMs,
+        stalledInterval: Math.max(
+          5_000,
+          Math.floor(this.queueService.lockDurationMs / 2),
+        ),
+        maxStalledCount: 2,
       },
     );
     this.worker.on('failed', (job, error) => {
-      this.logger.error(
-        `Invoice job ${job?.id ?? 'unknown'} failed: ${error.message}`,
-      );
+      void this.handleWorkerFailure(job ?? undefined, error);
     });
+    this.worker.on('error', (error) => {
+      this.logger.error(`Invoice worker error: ${error.message}`);
+    });
+  }
+
+  /**
+   * After attempts are exhausted, copy the job to the DLQ and record history.
+   * Intermediate failures stay on the BullMQ failed/retry path (exponential backoff).
+   */
+  async handleWorkerFailure(
+    job:
+      | {
+          id?: string;
+          data: QueueJobPayload;
+          attemptsMade: number;
+          opts: { attempts?: number };
+        }
+      | undefined,
+    error: Error,
+  ) {
+    this.logger.error(
+      `Invoice job ${job?.id ?? 'unknown'} failed (attempt ${job?.attemptsMade ?? '?'}): ${error.message}`,
+    );
+
+    if (!job?.data?.invoiceId) {
+      return;
+    }
+
+    const maxAttempts = job.opts.attempts ?? this.queueService.attempts;
+    if (job.attemptsMade < maxAttempts) {
+      return;
+    }
+
+    try {
+      await this.queueService.moveToDeadLetter(job, error);
+      await this.prisma.invoiceEvent.create({
+        data: {
+          invoiceId: job.data.invoiceId,
+          type: EVENT_TYPE.QUEUE_DEAD_LETTERED,
+          message: `Permanently failed after ${job.attemptsMade} attempts: ${error.message}`.slice(
+            0,
+            1000,
+          ),
+          payload: JSON.stringify({
+            jobId: job.id ?? null,
+            attemptsMade: job.attemptsMade,
+            maxAttempts,
+            failedAt: new Date().toISOString(),
+            failureReason: error.message.slice(0, 2000),
+          }),
+        },
+      });
+    } catch (dlqError: unknown) {
+      const message =
+        dlqError instanceof Error ? dlqError.message : String(dlqError);
+      this.logger.error(
+        `Failed to dead-letter invoice ${job.data.invoiceId}: ${message}`,
+      );
+    }
   }
 
   async processSubmission(invoiceId: number, job?: QueueJobPayload) {
@@ -108,28 +186,45 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
     }
 
     if (
-      invoice.status !== INVOICE_STATUS.QUEUED &&
-      invoice.status !== INVOICE_STATUS.FAILED
+      !ASP_SUBMITTABLE_STATUSES.includes(invoice.status as InvoiceStatus)
     ) {
+      // Duplicate queue jobs / concurrent workers: never submit when outcome is unknown
+      // or another worker already claimed SUBMITTING / terminal states.
       return invoice;
     }
 
-    await this.prisma.invoice.update({
-      where: { id: invoice.id },
+    // Atomic claim so two workers cannot both POST the same invoice to ASP.
+    const claimed = await this.prisma.invoice.updateMany({
+      where: {
+        id: invoice.id,
+        status: { in: [...ASP_SUBMITTABLE_STATUSES] },
+      },
       data: {
         status: INVOICE_STATUS.SUBMITTING,
         hubProcessingStatus: HUB_PROCESSING_STATUS.QUEUED,
         submissionAttempts: { increment: 1 },
         lastSubmissionAt: new Date(),
         lastSubmissionError: null,
-        events: {
-          create: {
-            type: EVENT_TYPE.SUBMISSION_STARTED,
-            fromStatus: invoice.status,
-            toStatus: INVOICE_STATUS.SUBMITTING,
-            message: 'Invoice submission started.',
-          },
+      },
+    });
+
+    if (claimed.count === 0) {
+      return this.prisma.invoice.findUnique({
+        where: { id: invoice.id },
+        include: {
+          lines: true,
+          events: { orderBy: { createdAt: 'asc' } },
         },
+      });
+    }
+
+    await this.prisma.invoiceEvent.create({
+      data: {
+        invoiceId: invoice.id,
+        type: EVENT_TYPE.SUBMISSION_STARTED,
+        fromStatus: invoice.status,
+        toStatus: INVOICE_STATUS.SUBMITTING,
+        message: 'Invoice submission started.',
       },
     });
 
@@ -139,7 +234,7 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
 
     try {
       const { provider, runtime, connectionId, legalEntityId } =
-        await this.resolveAdapterForInvoice(invoice);
+        await this.resolveAdapterForInvoice(invoice, job);
 
       if (aspPayload) {
         try {
@@ -194,6 +289,26 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
       const statusData = this.buildStatusUpdate(result.status, result.rejectionReason);
       const normalized = result.normalized;
 
+      const configPin = runtime.integrationConfig
+        ? {
+            aspApiConfigId: runtime.integrationConfig.apiConfigId,
+            aspApiConfigVersionId:
+              runtime.integrationConfig.apiConfigVersionId ??
+              invoice.aspApiConfigVersionId,
+            aspConfigVersion: runtime.integrationConfig.configVersion,
+            aspConfigSnapshot: JSON.stringify(runtime.integrationConfig.snapshot),
+          }
+        : {};
+
+      const mergedPayload = mergeSubmissionIntoAspPayload(
+        aspPayload,
+        result.payload,
+      );
+      const xml =
+        typeof result.payload?.xml === 'string'
+          ? result.payload.xml
+          : null;
+
       const updated = await this.prisma.invoice.update({
         where: { id: invoice.id },
         data: {
@@ -202,8 +317,11 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
           aspConnectionId: connectionId.startsWith('legacy:')
             ? invoice.aspConnectionId
             : connectionId,
+          aspConnectionVersionId:
+            runtime.connectionVersionId ?? invoice.aspConnectionVersionId,
           aspMessageId: result.aspMessageId,
           aspReferenceId: result.aspReferenceId,
+          ...configPin,
           hubProcessingStatus:
             normalized?.hubProcessingStatus ?? HUB_PROCESSING_STATUS.QUEUED,
           aspSubmissionStatus: normalized?.aspSubmissionStatus ?? null,
@@ -213,10 +331,7 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
           providerResponseCode: normalized?.providerResponseCode ?? null,
           providerErrorMessage: normalized?.providerErrorMessage ?? null,
           // Keep source pass-through (incl. documentUuid); attach submission
-          aspPayload: mergeSubmissionIntoAspPayload(
-            aspPayload,
-            result.payload,
-          ),
+          aspPayload: mergedPayload,
           aspResponse: JSON.stringify(result.response),
           submittedAt: statusData.submittedAt,
           acceptedAt: statusData.acceptedAt,
@@ -240,22 +355,99 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
         },
       });
 
+      await this.archiveSubmissionAttempt({
+        invoiceId: invoice.id,
+        attemptNo: (invoice.submissionAttempts ?? 0) + 1,
+        status: result.status,
+        aspApiConfigVersionId:
+          updated.aspApiConfigVersionId ?? invoice.aspApiConfigVersionId,
+        aspConnectionVersionId:
+          updated.aspConnectionVersionId ?? invoice.aspConnectionVersionId,
+        pintRulePackId: invoice.pintRulePackId,
+        customizationId: invoice.customizationId,
+        profileId: invoice.profileId,
+        pintAeRelease: invoice.pintAeRelease,
+        xml,
+        payloadJson: JSON.stringify(result.payload),
+        aspResponse: JSON.stringify(result.response),
+      });
+
       return updated;
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'Unknown ASP submission failure.';
-      const aspResponse =
-        error instanceof AspSubmissionError && error.responseBody
-          ? JSON.stringify(error.responseBody)
-          : null;
+      const classified = classifySubmissionFailure(error);
+      const message = classified.message;
+      const aspResponse = classified.responseBody
+        ? JSON.stringify(classified.responseBody)
+        : null;
+      const documentUuid = this.readDocumentUuid(aspPayload);
+
+      if (classified.ambiguous) {
+        // Do not rethrow — BullMQ must not auto-resubmit an unknown outcome.
+        const unknownPayload = JSON.stringify({
+          outcome: classified.outcome,
+          ambiguous: true,
+          documentUuid: documentUuid || null,
+          aspLookupSupportedBy: 'trackingId',
+          note:
+            'EVATRA document-status requires trackingId. Without it, Hub cannot confirm ASP acceptance; automatic resubmit is blocked.',
+        });
+
+        const updated = await this.prisma.invoice.update({
+          where: { id: invoice.id },
+          data: {
+            status: INVOICE_STATUS.SUBMISSION_UNKNOWN,
+            aspSubmissionStatus: ASP_SUBMISSION_STATUS.UNKNOWN,
+            lastSubmissionError: message.slice(0, 2000),
+            providerErrorMessage: message.slice(0, 2000),
+            aspResponse,
+            ...(aspPayload && aspPayload !== invoice.aspPayload
+              ? { aspPayload }
+              : {}),
+            events: {
+              create: {
+                type: EVENT_TYPE.SUBMISSION_OUTCOME_UNKNOWN,
+                fromStatus: INVOICE_STATUS.SUBMITTING,
+                toStatus: INVOICE_STATUS.SUBMISSION_UNKNOWN,
+                message: message.slice(0, 1000),
+                payload: unknownPayload,
+              },
+            },
+          },
+          include: {
+            lines: true,
+            events: { orderBy: { createdAt: 'asc' } },
+          },
+        });
+
+        this.logger.warn(
+          `Invoice ${invoice.id} left in SUBMISSION_UNKNOWN (${classified.outcome}); auto-resubmit blocked.`,
+        );
+        return updated;
+      }
+
+      const toStatus =
+        classified.outcome === SUBMISSION_OUTCOME.CONFIRMED_REJECTION
+          ? INVOICE_STATUS.REJECTED
+          : INVOICE_STATUS.FAILED;
 
       await this.prisma.invoice.update({
         where: { id: invoice.id },
         data: {
-          status: INVOICE_STATUS.FAILED,
-          aspSubmissionStatus: 'FAILED',
+          status: toStatus,
+          aspSubmissionStatus:
+            classified.outcome === SUBMISSION_OUTCOME.CONFIRMED_REJECTION
+              ? ASP_SUBMISSION_STATUS.REJECTED
+              : ASP_SUBMISSION_STATUS.FAILED,
           lastSubmissionError: message.slice(0, 2000),
           providerErrorMessage: message.slice(0, 2000),
+          rejectionReason:
+            classified.outcome === SUBMISSION_OUTCOME.CONFIRMED_REJECTION
+              ? message.slice(0, 2000)
+              : undefined,
+          rejectedAt:
+            classified.outcome === SUBMISSION_OUTCOME.CONFIRMED_REJECTION
+              ? new Date()
+              : undefined,
           aspResponse,
           // Persist minted documentUuid so retries reuse the same cbc:UUID
           ...(aspPayload && aspPayload !== invoice.aspPayload
@@ -265,18 +457,56 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
             create: {
               type: EVENT_TYPE.SUBMISSION_FAILED,
               fromStatus: INVOICE_STATUS.SUBMITTING,
-              toStatus: INVOICE_STATUS.FAILED,
+              toStatus,
               message: message.slice(0, 1000),
+              payload: JSON.stringify({
+                outcome: classified.outcome,
+                ambiguous: false,
+                httpStatus: classified.httpStatus ?? null,
+                documentUuid: documentUuid || null,
+              }),
             },
           },
         },
       });
 
+      await this.archiveSubmissionAttempt({
+        invoiceId: invoice.id,
+        attemptNo: (invoice.submissionAttempts ?? 0) + 1,
+        status: toStatus,
+        aspApiConfigVersionId: invoice.aspApiConfigVersionId,
+        aspConnectionVersionId: invoice.aspConnectionVersionId,
+        pintRulePackId: invoice.pintRulePackId,
+        customizationId: invoice.customizationId,
+        profileId: invoice.profileId,
+        pintAeRelease: invoice.pintAeRelease,
+        aspResponse,
+        errorMessage: message,
+      });
+
+      // Confirmed failures may be retried by BullMQ / requeue.
       throw error;
     }
   }
 
-  async requeueInvoice(invoiceId: number) {
+  /**
+   * Admin recovery: attach an ASP trackingId discovered outside the Hub
+   * (e.g. EVATRA portal after a lost HTTP response), then reconcile via ASP status.
+   * Never submits a new invoice — only stores tracking refs and polls status.
+   */
+  async attachTrackingIdAndReconcile(
+    invoiceId: number,
+    trackingIdRaw: string,
+    options?: { actor?: string; note?: string },
+  ) {
+    const trackingId = trackingIdRaw?.trim() ?? '';
+    if (!trackingId) {
+      throw new BadRequestException('trackingId is required.');
+    }
+    if (trackingId.length > 100) {
+      throw new BadRequestException('trackingId must be at most 100 characters.');
+    }
+
     const invoice = await this.prisma.invoice.findUnique({
       where: { id: invoiceId },
     });
@@ -285,56 +515,281 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
       throw new NotFoundException(`Invoice ${invoiceId} was not found.`);
     }
 
-    await this.prisma.invoice.update({
-      where: { id: invoiceId },
-      data: {
-        status: INVOICE_STATUS.QUEUED,
-        lastSubmissionError: null,
-        events: {
-          create: {
-            type: EVENT_TYPE.REQUEUE_REQUESTED,
-            fromStatus: invoice.status,
-            toStatus: INVOICE_STATUS.QUEUED,
-            message: 'Invoice requeued for ASP submission.',
-          },
-        },
-      },
-    });
-
-    const jobPayload: QueueJobPayload = {
-      invoiceId,
-      tenantId: invoice.tenantId,
-      legalEntityId: invoice.legalEntityId,
-      aspConnectionId: invoice.aspConnectionId,
-    };
-
-    if (this.queueService.mode === 'inline') {
-      try {
-        return await this.processSubmission(invoiceId, jobPayload);
-      } catch {
-        return this.prisma.invoice.findUnique({
-          where: { id: invoiceId },
-          include: {
-            lines: true,
-            events: {
-              orderBy: { createdAt: 'asc' },
-            },
-          },
-        });
-      }
+    if (invoice.status !== INVOICE_STATUS.SUBMISSION_UNKNOWN) {
+      throw new BadRequestException(
+        `Invoice ${invoiceId} is ${invoice.status}, not SUBMISSION_UNKNOWN. Attach trackingId is only allowed for ambiguous submissions.`,
+      );
     }
 
-    await this.queueService.enqueueInvoiceSubmission(jobPayload);
+    const existing = this.resolveTrackingId(invoice);
+    if (existing && existing !== trackingId) {
+      throw new ConflictException({
+        statusCode: 409,
+        error: 'Conflict',
+        code: 'TRACKING_ID_MISMATCH',
+        message: `Invoice ${invoiceId} already has trackingId "${existing}". Call reconcile-submission instead of attaching a different id.`,
+        existingTrackingId: existing,
+        resubmitAllowed: false,
+      });
+    }
 
-    return this.prisma.invoice.findUnique({
+    const documentUuid = this.readDocumentUuid(invoice.aspPayload);
+    const actor = options?.actor?.trim() || 'admin';
+    const note = options?.note?.trim() || undefined;
+
+    if (!existing) {
+      await this.prisma.invoice.update({
+        where: { id: invoiceId },
+        data: {
+          aspMessageId: trackingId,
+          aspReferenceId: trackingId,
+          events: {
+            create: {
+              type: EVENT_TYPE.TRACKING_ID_ATTACHED,
+              fromStatus: INVOICE_STATUS.SUBMISSION_UNKNOWN,
+              toStatus: INVOICE_STATUS.SUBMISSION_UNKNOWN,
+              message: `Admin attached ASP trackingId ${trackingId} for recovery.${
+                note ? ` Note: ${note.slice(0, 400)}` : ''
+              }`,
+              payload: JSON.stringify({
+                trackingId,
+                documentUuid: documentUuid || null,
+                actor,
+                note: note || null,
+                resubmitAllowed: false,
+                source: 'admin_attach',
+              }),
+            },
+          },
+        },
+      });
+
+      await this.adminAudits.write({
+        category: 'invoice',
+        action: 'ATTACH_TRACKING_ID',
+        actor,
+        targetType: 'invoice',
+        targetId: String(invoiceId),
+        summary: `Attached ASP trackingId to SUBMISSION_UNKNOWN invoice ${invoice.invoiceNumber}`,
+        before: {
+          status: invoice.status,
+          aspMessageId: invoice.aspMessageId,
+          aspReferenceId: invoice.aspReferenceId,
+          documentUuid: documentUuid || null,
+        },
+        after: {
+          status: INVOICE_STATUS.SUBMISSION_UNKNOWN,
+          aspMessageId: trackingId,
+          aspReferenceId: trackingId,
+          documentUuid: documentUuid || null,
+          note: note || null,
+        },
+      });
+
+      this.logger.log(
+        `Admin attached trackingId ${trackingId} to invoice ${invoiceId} (documentUuid=${documentUuid || 'n/a'}).`,
+      );
+    }
+
+    return this.reconcileAmbiguousSubmission(invoiceId, { actor, note });
+  }
+
+  /**
+   * Automated recovery for SUBMISSION_UNKNOWN (no staff required).
+   * Evidence: EVATRA getDocumentStatus only supports trackingId — not documentUuid.
+   * When trackingId exists, poll ASP and reconcile. When missing, keep unresolved
+   * and refuse blind resubmit (do not assume ASP idempotency).
+   * Never submits a new ASP invoice — status lookup only.
+   */
+  async reconcileAmbiguousSubmission(
+    invoiceId: number,
+    options?: { actor?: string; note?: string },
+  ) {
+    const actor = options?.actor?.trim() || 'admin';
+    const note = options?.note?.trim() || undefined;
+
+    const invoice = await this.prisma.invoice.findUnique({
       where: { id: invoiceId },
       include: {
         lines: true,
-        events: {
-          orderBy: { createdAt: 'asc' },
-        },
+        events: { orderBy: { createdAt: 'asc' } },
       },
     });
+
+    if (!invoice) {
+      throw new NotFoundException(`Invoice ${invoiceId} was not found.`);
+    }
+
+    if (invoice.status !== INVOICE_STATUS.SUBMISSION_UNKNOWN) {
+      throw new BadRequestException(
+        `Invoice ${invoiceId} is ${invoice.status}, not SUBMISSION_UNKNOWN. Use sync-status instead.`,
+      );
+    }
+
+    const trackingId = this.resolveTrackingId(invoice);
+    const documentUuid = this.readDocumentUuid(invoice.aspPayload);
+
+    await this.adminAudits.write({
+      category: 'invoice',
+      action: 'RECONCILE_ATTEMPTED',
+      actor,
+      targetType: 'invoice',
+      targetId: String(invoiceId),
+      summary: `Reconcile attempted for SUBMISSION_UNKNOWN invoice ${invoice.invoiceNumber}`,
+      before: {
+        status: invoice.status,
+        aspMessageId: invoice.aspMessageId,
+        aspReferenceId: invoice.aspReferenceId,
+        documentUuid: documentUuid || null,
+      },
+      after: {
+        trackingId: trackingId || null,
+        note: note || null,
+        resubmitAllowed: false,
+      },
+    });
+
+    if (!trackingId) {
+      await this.prisma.invoiceEvent.create({
+        data: {
+          invoiceId: invoice.id,
+          type: EVENT_TYPE.STATUS_RECONCILED,
+          fromStatus: invoice.status,
+          toStatus: invoice.status,
+          message:
+            'Reconcile skipped: EVATRA status lookup requires trackingId, which was not received before timeout. Automatic resubmit remains blocked.',
+          payload: JSON.stringify({
+            outcome: SUBMISSION_OUTCOME.AMBIGUOUS_TIMEOUT,
+            documentUuid: documentUuid || null,
+            aspLookupSupportedBy: 'trackingId',
+            resubmitAllowed: false,
+            actor,
+          }),
+        },
+      });
+
+      await this.adminAudits.write({
+        category: 'invoice',
+        action: 'RECONCILE_FAILED',
+        actor,
+        targetType: 'invoice',
+        targetId: String(invoiceId),
+        summary: `Reconcile failed: no trackingId on invoice ${invoice.invoiceNumber}`,
+        after: {
+          code: 'ASP_OUTCOME_UNRESOLVED',
+          documentUuid: documentUuid || null,
+          resubmitAllowed: false,
+        },
+      });
+
+      throw new ConflictException({
+        statusCode: 409,
+        error: 'Conflict',
+        code: 'ASP_OUTCOME_UNRESOLVED',
+        message:
+          'ASP submission outcome is still unknown. EVATRA document-status requires trackingId (not available). Automatic resubmit is blocked to prevent duplicates. Keep the same documentUuid and resolve via ASP support or a later status sync if a trackingId becomes known.',
+        documentUuid: documentUuid || null,
+        resubmitAllowed: false,
+      });
+    }
+
+    let synced: Awaited<ReturnType<InvoiceProcessingService['syncAspStatus']>>;
+    try {
+      synced = await this.syncAspStatus(invoiceId);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'ASP status lookup failed.';
+      await this.adminAudits.write({
+        category: 'invoice',
+        action: 'RECONCILE_FAILED',
+        actor,
+        targetType: 'invoice',
+        targetId: String(invoiceId),
+        summary: `Reconcile failed for invoice ${invoice.invoiceNumber}: ASP status lookup error`,
+        after: {
+          trackingId,
+          documentUuid: documentUuid || null,
+          error: message.slice(0, 500),
+          status: INVOICE_STATUS.SUBMISSION_UNKNOWN,
+          resubmitAllowed: false,
+        },
+      });
+      throw error;
+    }
+
+    if (synced.status !== INVOICE_STATUS.SUBMISSION_UNKNOWN) {
+      await this.prisma.invoiceEvent.create({
+        data: {
+          invoiceId: invoice.id,
+          type: EVENT_TYPE.STATUS_RECONCILED,
+          fromStatus: INVOICE_STATUS.SUBMISSION_UNKNOWN,
+          toStatus: synced.status,
+          message: `Ambiguous submission reconciled via ASP trackingId ${trackingId}.`,
+          payload: JSON.stringify({
+            trackingId,
+            documentUuid: documentUuid || null,
+            resubmitAllowed: synced.status === INVOICE_STATUS.FAILED,
+            actor,
+            note: note || null,
+          }),
+        },
+      });
+
+      await this.adminAudits.write({
+        category: 'invoice',
+        action: 'RECONCILE_SUCCEEDED',
+        actor,
+        targetType: 'invoice',
+        targetId: String(invoiceId),
+        summary: `Reconcile succeeded for invoice ${invoice.invoiceNumber} → ${synced.status}`,
+        before: {
+          status: INVOICE_STATUS.SUBMISSION_UNKNOWN,
+          trackingId,
+          documentUuid: documentUuid || null,
+        },
+        after: {
+          status: synced.status,
+          aspSubmissionStatus: synced.aspSubmissionStatus ?? null,
+          peppolDeliveryStatus: synced.peppolDeliveryStatus ?? null,
+          taxReportingStatus: synced.taxReportingStatus ?? null,
+          resubmitAllowed: synced.status === INVOICE_STATUS.FAILED,
+        },
+      });
+    } else {
+      await this.prisma.invoiceEvent.create({
+        data: {
+          invoiceId: invoice.id,
+          type: EVENT_TYPE.STATUS_RECONCILED,
+          fromStatus: INVOICE_STATUS.SUBMISSION_UNKNOWN,
+          toStatus: INVOICE_STATUS.SUBMISSION_UNKNOWN,
+          message: `ASP status lookup for trackingId ${trackingId} did not resolve the outcome. Invoice remains SUBMISSION_UNKNOWN; automatic resubmit stays blocked.`,
+          payload: JSON.stringify({
+            trackingId,
+            documentUuid: documentUuid || null,
+            resubmitAllowed: false,
+            actor,
+            note: note || null,
+          }),
+        },
+      });
+
+      await this.adminAudits.write({
+        category: 'invoice',
+        action: 'RECONCILE_STILL_UNKNOWN',
+        actor,
+        targetType: 'invoice',
+        targetId: String(invoiceId),
+        summary: `Reconcile left invoice ${invoice.invoiceNumber} unresolved (ASP could not confirm outcome)`,
+        after: {
+          status: INVOICE_STATUS.SUBMISSION_UNKNOWN,
+          trackingId,
+          documentUuid: documentUuid || null,
+          resubmitAllowed: false,
+        },
+      });
+    }
+
+    return synced;
   }
 
   /**
@@ -370,9 +825,14 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
     }
 
     const { provider, runtime } = await this.resolveAdapterForInvoice(invoice);
+    const knownCompanyId = this.readAspCompanyId(invoice.aspResponse);
 
     try {
-      const result = await provider.getDocumentStatus(runtime, trackingId);
+      const result = await provider.getDocumentStatus(
+        runtime,
+        trackingId,
+        knownCompanyId || undefined,
+      );
       const nextMessageId = result.trackingId || invoice.aspMessageId;
       const nextReferenceId = result.trackingId || invoice.aspReferenceId;
       const nextRejection = result.rejectionReason ?? null;
@@ -485,197 +945,28 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * ASP retry: Peppol TDD retry for this invoice
-   * (ASP POST /peppol/tdd/retry-failed). Requires ASP invoiceId + companyId.
-   */
-  async retryAsp(invoiceId: number) {
-    const invoice = await this.prisma.invoice.findUnique({
-      where: { id: invoiceId },
-      include: {
-        tenant: true,
-        legalEntity: true,
-        aspConnection: {
-          include: { aspProvider: true, credentials: true },
-        },
-        events: {
-          orderBy: { createdAt: 'desc' },
-          take: 20,
-          select: { payload: true },
-        },
-      },
-    });
-
-    if (!invoice) {
-      throw new NotFoundException(`Invoice ${invoiceId} was not found.`);
-    }
-
-    const trackingId = this.resolveTrackingId(invoice);
-    if (!trackingId) {
-      throw new BadRequestException(
-        `Invoice ${invoiceId} has no ASP trackingId. Submit the invoice to ASP first.`,
-      );
-    }
-
-    const { provider, runtime } = await this.resolveAdapterForInvoice(invoice);
-
-    let companyId =
-      this.readAspCompanyId(invoice.aspResponse) ||
-      invoice.events.map((event) => this.readAspCompanyId(event.payload)).find(Boolean) ||
-      '';
-    let aspInvoiceId =
-      this.readAspInvoiceId(invoice.aspResponse) ||
-      invoice.events.map((event) => this.readAspInvoiceId(event.payload)).find(Boolean) ||
-      this.readDocumentUuid(invoice.aspPayload) ||
-      '';
-
-    // Recover companyId / invoiceId from ASP document-status when aspResponse lost them.
-    if (!companyId || !aspInvoiceId) {
-      try {
-        const status = await provider.getDocumentStatus(runtime, trackingId);
-        companyId =
-          companyId ||
-          status.companyId ||
-          this.readAspCompanyId(JSON.stringify(status.raw)) ||
-          '';
-        aspInvoiceId =
-          aspInvoiceId ||
-          status.invoiceId ||
-          this.readAspInvoiceId(JSON.stringify(status.raw)) ||
-          this.readDocumentUuid(invoice.aspPayload) ||
-          '';
-        if (companyId || aspInvoiceId) {
-          await this.prisma.invoice.update({
-            where: { id: invoice.id },
-            data: {
-              aspResponse: JSON.stringify({
-                ...status.raw,
-                ...(companyId ? { companyId } : {}),
-                ...(aspInvoiceId ? { invoiceId: aspInvoiceId } : {}),
-                trackingId,
-              }),
-            },
-          });
-        }
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        this.logger.warn(
-          `Could not recover ASP ids via document-status for invoice ${invoiceId}: ${message}`,
-        );
-      }
-    }
-
-    if (!companyId) {
-      throw new BadRequestException(
-        `Invoice ${invoiceId} has no ASP companyId. Refresh status from ASP first, then retry.`,
-      );
-    }
-
-    if (!aspInvoiceId) {
-      throw new BadRequestException(
-        `Invoice ${invoiceId} has no ASP invoiceId. Refresh status from ASP first, then retry.`,
-      );
-    }
-
-    try {
-      const retry = await provider.retryTddFailed(
-        runtime,
-        aspInvoiceId,
-        companyId,
-      );
-
-      await this.prisma.invoice.update({
-        where: { id: invoice.id },
-        data: {
-          lastSubmissionError: null,
-          aspResponse: JSON.stringify({
-            ...((retry.raw && typeof retry.raw === 'object' ? retry.raw : {}) as object),
-            companyId,
-            invoiceId: aspInvoiceId,
-            trackingId,
-          }),
-          events: {
-            create: {
-              type: EVENT_TYPE.ASP_RETRY_REQUESTED,
-              fromStatus: invoice.status,
-              toStatus: invoice.status,
-              message:
-                retry.message ??
-                `Requested ASP TDD retry for invoiceId ${aspInvoiceId}.`,
-              payload: JSON.stringify({
-                ...retry.raw,
-                companyId,
-                invoiceId: aspInvoiceId,
-                trackingId,
-              }),
-            },
-          },
-        },
-      });
-
-      return this.syncAspStatus(invoiceId);
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'Unknown ASP retry failure.';
-      const aspErrorBody =
-        error instanceof AspSubmissionError && error.responseBody
-          ? error.responseBody
-          : null;
-
-      await this.prisma.invoice.update({
-        where: { id: invoice.id },
-        data: {
-          lastSubmissionError: message.slice(0, 2000),
-          // Keep ASP ids available for the next retry attempt.
-          aspResponse: JSON.stringify({
-            ...(aspErrorBody ?? {}),
-            companyId,
-            invoiceId: aspInvoiceId,
-            trackingId,
-          }),
-          events: {
-            create: {
-              type: EVENT_TYPE.ASP_RETRY_REQUESTED,
-              fromStatus: invoice.status,
-              toStatus: invoice.status,
-              message: message.slice(0, 1000),
-              payload: aspErrorBody ? JSON.stringify(aspErrorBody) : null,
-            },
-          },
-        },
-      });
-
-      if (error instanceof AspSubmissionError) {
-        const aspMessage =
-          this.readAspErrorMessage(error.responseBody) || error.message;
-        throw new BadGatewayException({
-          statusCode: 502,
-          message: aspMessage,
-          error: 'Bad Gateway',
-          details: error.responseBody ?? null,
-        });
-      }
-
-      throw error;
-    }
-  }
-
-  /**
    * Resolve adapter from the invoice's ASP connection (preferred) or legacy tenant fields.
    * Provider code is never taken from the invoice request body.
+   * Prefer pinned API config / connection versions from queue job or invoice row.
    */
-  private async resolveAdapterForInvoice(invoice: {
-    id: number;
-    tenantId: string;
-    legalEntityId?: string | null;
-    aspConnectionId?: string | null;
-    tenant: Invoice extends never ? never : import('@prisma/client').Tenant;
-    aspConnection?:
-      | (import('@prisma/client').AspConnection & {
-          aspProvider: import('@prisma/client').AspProvider;
-          credentials: import('@prisma/client').AspCredential[];
-        })
-      | null;
-  }): Promise<{
+  private async resolveAdapterForInvoice(
+    invoice: {
+      id: number;
+      tenantId: string;
+      legalEntityId?: string | null;
+      aspConnectionId?: string | null;
+      aspApiConfigVersionId?: string | null;
+      aspConnectionVersionId?: string | null;
+      tenant: Invoice extends never ? never : import('@prisma/client').Tenant;
+      aspConnection?:
+        | (import('@prisma/client').AspConnection & {
+            aspProvider: import('@prisma/client').AspProvider;
+            credentials: import('@prisma/client').AspCredential[];
+          })
+        | null;
+    },
+    job?: QueueJobPayload,
+  ): Promise<{
     provider: AspProviderAdapter;
     runtime: AspRuntimeCredentials;
     connectionId: string;
@@ -687,6 +978,11 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
         invoice.tenantId,
       );
     }
+
+    const apiConfigVersionId =
+      job?.aspApiConfigVersionId ?? invoice.aspApiConfigVersionId ?? null;
+    const connectionVersionId =
+      job?.aspConnectionVersionId ?? invoice.aspConnectionVersionId ?? null;
 
     try {
       const connection =
@@ -708,8 +1004,16 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
       const runtime = await this.aspConnectionResolver.toRuntimeWithApiConfig(
         connection,
         invoice.tenant,
+        {
+          apiConfigVersionId,
+          connectionVersionId,
+        },
       );
-      const provider = this.aspProviderResolver.resolve(runtime.providerCode);
+      const provider = this.aspProviderResolver.resolve(runtime.providerCode, {
+        adapterMode:
+          (connection.aspProvider as { adapterMode?: string }).adapterMode ??
+          runtime.integrationConfig?.adapterMode,
+      });
       return {
         provider,
         runtime,
@@ -722,7 +1026,7 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
         process.env.ENABLE_LEGACY_TENANT_ASP === 'true' &&
         invoice.tenant.aspBaseUrl?.trim()
       ) {
-        const runtime = this.aspConnectionResolver.legacyTenantRuntime(
+        const runtime = await this.aspConnectionResolver.legacyTenantRuntime(
           invoice.tenant,
         );
         runtime.legalEntityId = legalEntityId;
@@ -738,6 +1042,50 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
         };
       }
       throw error;
+    }
+  }
+
+  /** Append-only archive of each submission attempt (XML + version pins). */
+  private async archiveSubmissionAttempt(params: {
+    invoiceId: number;
+    attemptNo: number;
+    status: string;
+    aspApiConfigVersionId?: string | null;
+    aspConnectionVersionId?: string | null;
+    pintRulePackId?: string | null;
+    customizationId?: string | null;
+    profileId?: string | null;
+    pintAeRelease?: string | null;
+    xml?: string | null;
+    payloadJson?: string | null;
+    aspResponse?: string | null;
+    errorMessage?: string | null;
+  }) {
+    try {
+      await this.prisma.invoiceSubmission.create({
+        data: {
+          id: randomUUID(),
+          invoiceId: params.invoiceId,
+          attemptNo: params.attemptNo,
+          status: params.status,
+          aspApiConfigVersionId: params.aspApiConfigVersionId ?? null,
+          aspConnectionVersionId: params.aspConnectionVersionId ?? null,
+          pintRulePackId: params.pintRulePackId ?? null,
+          customizationId: params.customizationId ?? null,
+          profileId: params.profileId ?? null,
+          pintAeRelease: params.pintAeRelease ?? null,
+          xml: params.xml ?? null,
+          payloadJson: params.payloadJson ?? null,
+          aspResponse: params.aspResponse ?? null,
+          errorMessage: params.errorMessage?.slice(0, 2000) ?? null,
+        },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Failed to archive submission for invoice ${params.invoiceId} attempt ${params.attemptNo}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
     }
   }
 

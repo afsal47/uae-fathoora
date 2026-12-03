@@ -16,4 +16,10 @@ export class CreateAspProviderDto {
   @IsOptional()
   @IsIn(['ACTIVE', 'INACTIVE'])
   status?: 'ACTIVE' | 'INACTIVE';
+
+  /** CUSTOM Nest adapters only (EVATRA, HUB_INGEST, …). */
+  @ApiPropertyOptional({ enum: ['CUSTOM'], default: 'CUSTOM' })
+  @IsOptional()
+  @IsIn(['CUSTOM'])
+  adapterMode?: 'CUSTOM';
 }

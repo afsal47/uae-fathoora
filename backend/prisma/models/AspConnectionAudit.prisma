@@ -1,0 +1,14 @@
+/// * Admin audit trail for ASP connection lifecycle (no secret values).
+model AspConnectionAudit {
+  id              String        @id @default(uuid()) @db.NVarChar(250)
+  aspConnectionId String        @db.NVarChar(250)
+  action          String        @db.NVarChar(50)
+  actor           String        @db.NVarChar(200)
+  beforeJson      String?       @db.NVarChar(Max)
+  afterJson       String?       @db.NVarChar(Max)
+  createdAt       DateTime      @default(now())
+  aspConnection   AspConnection @relation(fields: [aspConnectionId], references: [id], onUpdate: NoAction)
+
+  @@index([aspConnectionId, createdAt])
+  @@map("asp_connection_audits")
+}
