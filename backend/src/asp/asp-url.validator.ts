@@ -1,8 +1,4 @@
-import {
-  BadRequestException,
-  Injectable,
-  Logger,
-} from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { lookup } from 'dns/promises';
 import { isIP } from 'net';
@@ -48,8 +44,11 @@ export class AspUrlValidator {
     }
 
     const isProd =
-      (this.config.get<string>('NODE_ENV') ?? process.env.NODE_ENV ?? '')
-        .toLowerCase() === 'production';
+      (
+        this.config.get<string>('NODE_ENV') ??
+        process.env.NODE_ENV ??
+        ''
+      ).toLowerCase() === 'production';
     const requireHttps = options.requireHttps ?? isProd;
 
     if (requireHttps && parsed.protocol !== 'https:') {
@@ -211,9 +210,7 @@ export class AspUrlValidator {
       return true;
     }
 
-    const v4 = normalized.match(
-      /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/,
-    );
+    const v4 = normalized.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
     if (!v4) {
       // Unknown / non-v4 — block unless we can classify (conservative for production SSRF)
       return isIP(normalized) === 6

@@ -43,7 +43,11 @@ const ASP_REFRESHABLE_STATUS_SET = new Set<string>(ASP_REFRESHABLE_STATUSES);
 @Controller('invoices')
 @UseGuards(ApiKeyGuard)
 @ApiSecurity('api-key')
-@ApiHeader({ name: 'x-api-key', required: true, description: 'Integration API key' })
+@ApiHeader({
+  name: 'x-api-key',
+  required: true,
+  description: 'Integration API key',
+})
 export class InvoicesController {
   constructor(
     private readonly invoicesService: InvoicesService,
@@ -52,7 +56,10 @@ export class InvoicesController {
 
   @Post()
   @ApiOperation({ summary: 'Create or return an idempotent invoice' })
-  create(@Req() req: AuthedRequest, @Body() createInvoiceDto: CreateInvoiceDto) {
+  create(
+    @Req() req: AuthedRequest,
+    @Body() createInvoiceDto: CreateInvoiceDto,
+  ) {
     this.assertBodyMatchesAuth(req, createInvoiceDto);
     return this.invoicesService.create(createInvoiceDto);
   }
@@ -133,10 +140,7 @@ export class InvoicesController {
 
   @Get(':id')
   @ApiOperation({ summary: 'Get one invoice by numeric hub id' })
-  findOne(
-    @Req() req: AuthedRequest,
-    @Param('id', ParseIntPipe) id: number,
-  ) {
+  findOne(@Req() req: AuthedRequest, @Param('id', ParseIntPipe) id: number) {
     return this.invoicesService.findOneForIntegration(req.integration.id, id);
   }
 
@@ -166,16 +170,14 @@ export class InvoicesController {
   @ApiOperation({ summary: 'Get Peppol PINT-AE XML for an invoice' })
   @ApiProduces('application/xml')
   @Header('Content-Type', 'application/xml; charset=utf-8')
-  getXml(
-    @Req() req: AuthedRequest,
-    @Param('id', ParseIntPipe) id: number,
-  ) {
+  getXml(@Req() req: AuthedRequest, @Param('id', ParseIntPipe) id: number) {
     return this.invoicesService.getXmlForIntegration(req.integration.id, id);
   }
 
   @Post(':id/sync-status')
   @ApiOperation({
-    summary: 'Poll the invoice tenant ASP for document status and update the hub',
+    summary:
+      'Poll the invoice tenant ASP for document status and update the hub',
   })
   async syncStatus(
     @Req() req: AuthedRequest,
@@ -232,6 +234,9 @@ export class InvoicesController {
       return invoice;
     }
 
-    return this.invoicesService.getStatusForIntegration(integrationId, invoice.id);
+    return this.invoicesService.getStatusForIntegration(
+      integrationId,
+      invoice.id,
+    );
   }
 }

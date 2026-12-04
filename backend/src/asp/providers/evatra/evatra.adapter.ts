@@ -49,7 +49,9 @@ export class EvatraAdapter implements AspProviderAdapter {
     return buildEvatraSetupProfile(this.config);
   }
 
-  async submitInvoice(context: AspSubmissionContext): Promise<AspSubmissionResult> {
+  async submitInvoice(
+    context: AspSubmissionContext,
+  ): Promise<AspSubmissionResult> {
     const runtime = context.runtime;
     const submitUrl = runtime.submitUrl;
     const built = this.requestMapper.buildSubmitBody(context);
@@ -116,13 +118,13 @@ export class EvatraAdapter implements AspProviderAdapter {
   ): Promise<AspDocumentStatusResult> {
     const id = trackingId.trim();
     if (!id) {
-      throw new BadRequestException('trackingId is required to poll ASP document status.');
+      throw new BadRequestException(
+        'trackingId is required to poll ASP document status.',
+      );
     }
 
     const company =
-      companyId?.trim() ||
-      runtime.credentials.companyId?.trim() ||
-      '';
+      companyId?.trim() || runtime.credentials.companyId?.trim() || '';
     const statusUrl = this.buildDocumentStatusUrl(runtime, id, company);
 
     this.logger.log(
@@ -157,7 +159,8 @@ export class EvatraAdapter implements AspProviderAdapter {
           'companyId',
           'company_id',
           'compId',
-        ]) || company ||
+        ]) ||
+        company ||
         undefined,
       message:
         mapped.message ??
@@ -190,7 +193,10 @@ export class EvatraAdapter implements AspProviderAdapter {
         /tracking/i.test(template));
 
     if (isPathStyle) {
-      const path = template.replace('{trackingId}', encodeURIComponent(trackingId));
+      const path = template.replace(
+        '{trackingId}',
+        encodeURIComponent(trackingId),
+      );
       return new URL(path, runtime.origin).toString();
     }
 
@@ -274,7 +280,9 @@ export class EvatraAdapter implements AspProviderAdapter {
     this.logger.log(
       `${action === 'retry' ? 'Retrying' : 'Withdrawing'} EVATRA TDD` +
         (aspInvoiceId ? ` invoiceId=${aspInvoiceId}` : '') +
-        (aspInvalidInvoiceId ? ` invalidInvoiceId=${aspInvalidInvoiceId}` : '') +
+        (aspInvalidInvoiceId
+          ? ` invalidInvoiceId=${aspInvalidInvoiceId}`
+          : '') +
         ` (companyId=${aspCompanyId}) at ${actionUrlText}`,
     );
 
@@ -282,11 +290,7 @@ export class EvatraAdapter implements AspProviderAdapter {
     if (aspInvoiceId) body.invoiceId = aspInvoiceId;
     if (aspInvalidInvoiceId) body.invalidInvoiceId = aspInvalidInvoiceId;
 
-    const posted = await this.auth.authorizedPost(
-      runtime,
-      actionUrlText,
-      body,
-    );
+    const posted = await this.auth.authorizedPost(runtime, actionUrlText, body);
     if (!posted.response.ok) {
       const errorMessage = this.auth.formatHttpError(
         actionUrlText,
@@ -357,7 +361,9 @@ export class EvatraAdapter implements AspProviderAdapter {
       status: this.responseMapper.optionalString(fetched.body.status),
       role: this.responseMapper.optionalString(fetched.body.role),
       country: this.responseMapper.optionalString(fetched.body.country),
-      documentType: this.responseMapper.optionalString(fetched.body.documentType),
+      documentType: this.responseMapper.optionalString(
+        fetched.body.documentType,
+      ),
       documentScope: this.responseMapper.optionalString(
         fetched.body.documentScope,
       ),
@@ -367,7 +373,9 @@ export class EvatraAdapter implements AspProviderAdapter {
       tddInstanceIdentifier: this.responseMapper.optionalString(
         fetched.body.tddInstanceIdentifier,
       ),
-      taxExclusiveAmount: this.readOptionalNumber(fetched.body.taxExclusiveAmount),
+      taxExclusiveAmount: this.readOptionalNumber(
+        fetched.body.taxExclusiveAmount,
+      ),
       totalAmount: this.readOptionalNumber(fetched.body.totalAmount),
       createdDate: this.responseMapper.optionalString(fetched.body.createdDate),
       updateDate: this.responseMapper.optionalString(fetched.body.updateDate),
@@ -410,8 +418,7 @@ export class EvatraAdapter implements AspProviderAdapter {
     const pageNumber = this.normalizePageNumber(query.pageNumber);
     const pageSize = this.normalizePageSize(query.pageSize);
 
-    const path =
-      runtime.invalidDocumentsPath || '/peppol/invalid-documents';
+    const path = runtime.invalidDocumentsPath || '/peppol/invalid-documents';
     const url = new URL(path, runtime.origin);
     url.searchParams.set('companyId', companyId);
     url.searchParams.set('pageNumber', String(pageNumber));
@@ -637,7 +644,11 @@ export class EvatraAdapter implements AspProviderAdapter {
           !!row && typeof row === 'object' && !Array.isArray(row),
       )
       .map((row) => ({
-        id: this.responseMapper.readId(row, ['id', 'documentId', 'document_id']),
+        id: this.responseMapper.readId(row, [
+          'id',
+          'documentId',
+          'document_id',
+        ]),
         companyId: this.responseMapper.readId(row, [
           'companyId',
           'company_id',
@@ -677,14 +688,15 @@ export class EvatraAdapter implements AspProviderAdapter {
       );
     }
 
-    const template =
-      runtime.invoiceDeletePath || '/invoice/erp/{documentId}';
+    const template = runtime.invoiceDeletePath || '/invoice/erp/{documentId}';
     const path = template.includes('{documentId}')
       ? template.replace('{documentId}', encodeURIComponent(id))
       : `${template.replace(/\/$/, '')}/${encodeURIComponent(id)}`;
     const deleteUrl = new URL(path, runtime.origin).toString();
 
-    this.logger.log(`Deleting EVATRA ERP invoice documentId=${id} at ${deleteUrl}`);
+    this.logger.log(
+      `Deleting EVATRA ERP invoice documentId=${id} at ${deleteUrl}`,
+    );
 
     const deleted = await this.auth.authorizedDelete(runtime, deleteUrl);
     const item = this.mapDeleteItem(deleted.body, id);
@@ -742,8 +754,7 @@ export class EvatraAdapter implements AspProviderAdapter {
       );
     }
 
-    const bulkPath =
-      runtime.invoiceDeleteBulkPath || '/invoice/erp/delete';
+    const bulkPath = runtime.invoiceDeleteBulkPath || '/invoice/erp/delete';
     const bulkUrl = new URL(bulkPath, runtime.origin).toString();
     this.logger.log(
       `Bulk-deleting ${ids.length} EVATRA ERP invoice(s) at ${bulkUrl}`,

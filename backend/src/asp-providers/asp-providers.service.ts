@@ -47,7 +47,10 @@ export class AspProvidersService {
     const code = dto.code.trim().toUpperCase();
     // Admin setup is custom Nest adapters only (EVATRA, HUB_INGEST, …).
     const adapterMode = ADAPTER_MODE.CUSTOM;
-    if ((dto.adapterMode ?? ADAPTER_MODE.CUSTOM).toUpperCase() !== ADAPTER_MODE.CUSTOM) {
+    if (
+      (dto.adapterMode ?? ADAPTER_MODE.CUSTOM).toUpperCase() !==
+      ADAPTER_MODE.CUSTOM
+    ) {
       throw new BadRequestException(
         'Only CUSTOM adapters can be set up here. Use a registered Nest adapter code.',
       );
@@ -118,7 +121,10 @@ export class AspProvidersService {
   async update(id: string, dto: UpdateAspProviderDto) {
     const current = await this.findOne(id);
     // Provider code is immutable after create (bound to Nest adapter registry).
-    if (dto.code && dto.code.trim().toUpperCase() !== current.code.toUpperCase()) {
+    if (
+      dto.code &&
+      dto.code.trim().toUpperCase() !== current.code.toUpperCase()
+    ) {
       throw new BadRequestException(
         'Adapter code cannot be changed after setup. Create a different adapter instead.',
       );

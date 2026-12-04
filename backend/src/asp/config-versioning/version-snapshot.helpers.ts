@@ -33,9 +33,7 @@ export function buildApiConfigVersionSnapshot(params: {
 }
 
 /** Fields restored onto the live asp_provider_api_configs row from a version snapshot. */
-export function liveConfigDataFromSnapshot(
-  snapshot: Record<string, unknown>,
-): {
+export function liveConfigDataFromSnapshot(snapshot: Record<string, unknown>): {
   baseUrl: string | null;
   loginPath: string | null;
   invoiceSubmitPath: string | null;

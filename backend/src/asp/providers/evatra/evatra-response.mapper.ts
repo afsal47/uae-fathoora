@@ -15,7 +15,11 @@ export class EvatraResponseMapper {
     httpStatus: number,
     payload: Record<string, unknown>,
   ): AspSubmissionResult {
-    const aspMessageId = this.readId(body, ['trackingId', 'uuid', 'aspMessageId']);
+    const aspMessageId = this.readId(body, [
+      'trackingId',
+      'uuid',
+      'aspMessageId',
+    ]);
     const aspReferenceId = this.readId(body, [
       'trackingId',
       'referenceId',
@@ -23,7 +27,9 @@ export class EvatraResponseMapper {
     ]);
     const statusRaw = ((body.status as string) ?? '').toUpperCase();
     const hubStatus =
-      statusRaw === 'ACCEPTED' || statusRaw === 'REJECTED' ? statusRaw : 'SUBMITTED';
+      statusRaw === 'ACCEPTED' || statusRaw === 'REJECTED'
+        ? statusRaw
+        : 'SUBMITTED';
 
     if (httpStatus === 422 && body.rejectionReason) {
       return {
@@ -38,7 +44,7 @@ export class EvatraResponseMapper {
     }
 
     return {
-      status: hubStatus as AspSubmissionResult['status'],
+      status: hubStatus,
       aspMessageId,
       aspReferenceId,
       payload,

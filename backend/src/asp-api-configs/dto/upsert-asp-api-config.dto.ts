@@ -43,7 +43,10 @@ export class UpsertAspApiConfigDto {
   @MaxLength(500)
   statusPath?: string;
 
-  @ApiPropertyOptional({ enum: ['GET', 'POST', 'PUT', 'PATCH'], default: 'POST' })
+  @ApiPropertyOptional({
+    enum: ['GET', 'POST', 'PUT', 'PATCH'],
+    default: 'POST',
+  })
   @IsOptional()
   @IsIn(['GET', 'POST', 'PUT', 'PATCH'])
   httpMethod?: 'GET' | 'POST' | 'PUT' | 'PATCH';
@@ -51,7 +54,8 @@ export class UpsertAspApiConfigDto {
   @ApiPropertyOptional({
     enum: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
     default: 'GET',
-    description: 'HTTP method for status polling. Defaults to GET for backward compatibility.',
+    description:
+      'HTTP method for status polling. Defaults to GET for backward compatibility.',
   })
   @IsOptional()
   @IsIn(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
@@ -92,7 +96,10 @@ export class UpsertAspApiConfigDto {
   @Max(120000)
   timeoutMs?: number;
 
-  @ApiPropertyOptional({ default: 0, description: 'Extra retries after first attempt (0–5).' })
+  @ApiPropertyOptional({
+    default: 0,
+    description: 'Extra retries after first attempt (0–5).',
+  })
   @IsOptional()
   @IsInt()
   @Min(0)
@@ -112,13 +119,16 @@ export class UpsertAspApiConfigDto {
   headerMappingsJson?: string;
 
   @ApiPropertyOptional({
-    description: 'JSON array of status-poll header mappings (separate from submit).',
+    description:
+      'JSON array of status-poll header mappings (separate from submit).',
   })
   @IsOptional()
   @IsString()
   statusHeaderMappingsJson?: string;
 
-  @ApiPropertyOptional({ description: 'JSON submit request body mapping (allowlisted ops only).' })
+  @ApiPropertyOptional({
+    description: 'JSON submit request body mapping (allowlisted ops only).',
+  })
   @IsOptional()
   @IsString()
   requestMappingJson?: string;
@@ -131,7 +141,9 @@ export class UpsertAspApiConfigDto {
   @IsString()
   statusRequestMappingJson?: string;
 
-  @ApiPropertyOptional({ description: 'JSON response extraction / status mapping.' })
+  @ApiPropertyOptional({
+    description: 'JSON response extraction / status mapping.',
+  })
   @IsOptional()
   @IsString()
   responseMappingJson?: string;

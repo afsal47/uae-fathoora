@@ -94,7 +94,9 @@ export class LegalEntitiesService {
   }
 
   private async ensureTenant(tenantId: string) {
-    const tenant = await this.prisma.tenant.findUnique({ where: { id: tenantId } });
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: tenantId },
+    });
     if (!tenant) {
       throw new NotFoundException(`Tenant ${tenantId} was not found.`);
     }

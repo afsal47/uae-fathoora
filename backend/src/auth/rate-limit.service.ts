@@ -16,7 +16,11 @@ export class RateLimitService {
   /**
    * @returns remaining attempts in the window after this hit, or throws via caller check
    */
-  hit(key: string, limit: number, windowMs: number): {
+  hit(
+    key: string,
+    limit: number,
+    windowMs: number,
+  ): {
     allowed: boolean;
     remaining: number;
     retryAfterSec: number;
@@ -35,7 +39,10 @@ export class RateLimitService {
     }
 
     current.count += 1;
-    const retryAfterSec = Math.max(1, Math.ceil((current.resetAt - now) / 1000));
+    const retryAfterSec = Math.max(
+      1,
+      Math.ceil((current.resetAt - now) / 1000),
+    );
     if (current.count > limit) {
       return { allowed: false, remaining: 0, retryAfterSec };
     }

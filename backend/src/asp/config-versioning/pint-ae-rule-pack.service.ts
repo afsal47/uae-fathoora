@@ -67,7 +67,9 @@ export class PintAeRulePackService {
       where: { release },
     });
     if (!pack) {
-      throw new NotFoundException(`PINT-AE rule pack ${release} was not found.`);
+      throw new NotFoundException(
+        `PINT-AE rule pack ${release} was not found.`,
+      );
     }
 
     await this.prisma.$transaction([

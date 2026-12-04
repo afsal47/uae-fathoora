@@ -1,4 +1,9 @@
-import { ArgumentMetadata, Injectable, Logger, PipeTransform } from '@nestjs/common';
+import {
+  ArgumentMetadata,
+  Injectable,
+  Logger,
+  PipeTransform,
+} from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { plainToInstance } from 'class-transformer';
@@ -16,9 +21,13 @@ class AcceptPayloadPipe implements PipeTransform {
     if (!metatype || !this.shouldTransform(metatype)) {
       return value;
     }
-    return plainToInstance(metatype as new (...args: unknown[]) => object, value, {
-      enableImplicitConversion: true,
-    });
+    return plainToInstance(
+      metatype as new (...args: unknown[]) => object,
+      value,
+      {
+        enableImplicitConversion: true,
+      },
+    );
   }
 
   private shouldTransform(metatype: Function): boolean {
@@ -27,7 +36,11 @@ class AcceptPayloadPipe implements PipeTransform {
   }
 }
 
-function applySecurityHeaders(_req: Request, res: Response, next: NextFunction) {
+function applySecurityHeaders(
+  _req: Request,
+  res: Response,
+  next: NextFunction,
+) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');

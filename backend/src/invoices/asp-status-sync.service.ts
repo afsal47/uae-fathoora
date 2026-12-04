@@ -33,7 +33,9 @@ export class AspStatusSyncService implements OnModuleInit, OnModuleDestroy {
         .toLowerCase() !== 'false';
 
     if (!enabled) {
-      this.logger.log('ASP status sync poller disabled (ASP_STATUS_SYNC_ENABLED=false).');
+      this.logger.log(
+        'ASP status sync poller disabled (ASP_STATUS_SYNC_ENABLED=false).',
+      );
       return;
     }
 
@@ -42,15 +44,16 @@ export class AspStatusSyncService implements OnModuleInit, OnModuleDestroy {
       3_600_000,
     );
 
-    this.logger.log(
-      `ASP status sync poller started (every ${intervalMs}ms).`,
-    );
+    this.logger.log(`ASP status sync poller started (every ${intervalMs}ms).`);
 
     // First pass shortly after boot so Hub catches up without waiting a full interval.
-    this.bootTimer = setTimeout(() => {
-      void this.tick();
-      this.interval = setInterval(() => void this.tick(), intervalMs);
-    }, Math.min(5_000, intervalMs));
+    this.bootTimer = setTimeout(
+      () => {
+        void this.tick();
+        this.interval = setInterval(() => void this.tick(), intervalMs);
+      },
+      Math.min(5_000, intervalMs),
+    );
   }
 
   onModuleDestroy() {
@@ -87,7 +90,8 @@ export class AspStatusSyncService implements OnModuleInit, OnModuleDestroy {
 
       const candidates = invoices.filter(
         (row) =>
-          Boolean(row.aspMessageId?.trim()) || Boolean(row.aspReferenceId?.trim()),
+          Boolean(row.aspMessageId?.trim()) ||
+          Boolean(row.aspReferenceId?.trim()),
       );
 
       if (candidates.length === 0) {

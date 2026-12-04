@@ -75,7 +75,9 @@ export class ApiKeyGuard implements CanActivate {
     let apiSecretPlain: string;
     try {
       apiSecretPlain =
-        this.secrets.decrypt(integration.apiSecret) ?? integration.apiSecret ?? '';
+        this.secrets.decrypt(integration.apiSecret) ??
+        integration.apiSecret ??
+        '';
     } catch {
       throw new UnauthorizedException(
         'Invalid API credentials (secret cannot be decrypted). Regenerate keys in Hub admin.',
@@ -83,7 +85,13 @@ export class ApiKeyGuard implements CanActivate {
     }
 
     if (hmacRequired && signature && timestamp) {
-      this.verifyHmac(apiKey, apiSecretPlain, timestamp, request.body, signature);
+      this.verifyHmac(
+        apiKey,
+        apiSecretPlain,
+        timestamp,
+        request.body,
+        signature,
+      );
     }
 
     // Never attach the decrypted secret onto the request object (logging / dumps).
@@ -117,14 +125,18 @@ export class ApiKeyGuard implements CanActivate {
   ) {
     const ts = Number(timestamp);
     if (!Number.isFinite(ts)) {
-      throw new UnauthorizedException('Request timestamp is too old or invalid.');
+      throw new UnauthorizedException(
+        'Request timestamp is too old or invalid.',
+      );
     }
 
     const now = Date.now();
     const age = now - ts;
     // Reject stale and excessively future-dated timestamps (clock skew allowance 60s).
     if (age > HMAC_WINDOW_MS || age < -60_000) {
-      throw new UnauthorizedException('Request timestamp is too old or invalid.');
+      throw new UnauthorizedException(
+        'Request timestamp is too old or invalid.',
+      );
     }
 
     const payload = `${timestamp}.${JSON.stringify(body ?? {})}`;

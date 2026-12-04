@@ -24,7 +24,9 @@ export class EvatraStatusMapper {
       this.optionalString(body.invoiceStatus) ??
       'PENDING'
     ).toUpperCase();
-    const sendingResult = (this.optionalString(body.sendingResult) ?? '').toUpperCase();
+    const sendingResult = (
+      this.optionalString(body.sendingResult) ?? ''
+    ).toUpperCase();
     const errorType = (this.optionalString(body.errorType) ?? '').toUpperCase();
     const errorsText =
       this.formatAspErrors(body.errors) ??
@@ -54,7 +56,11 @@ export class EvatraStatusMapper {
     ) {
       status = 'FAILED';
       aspSubmission = ASP_SUBMISSION_STATUS.FAILED;
-      if (sendingResult === 'NACK' || sendingResult === 'REJECTED' || sendingResult === 'FAILED') {
+      if (
+        sendingResult === 'NACK' ||
+        sendingResult === 'REJECTED' ||
+        sendingResult === 'FAILED'
+      ) {
         peppol = PEPPOL_DELIVERY_STATUS.FAILED;
       }
     } else if (rawStatus === 'REJECTED') {
@@ -66,7 +72,11 @@ export class EvatraStatusMapper {
       // COMPLETED at ASP ≠ automatic tax reported; keep tax pending unless explicit.
       status = 'COMPLETED';
       aspSubmission = ASP_SUBMISSION_STATUS.ACCEPTED;
-      if (sendingResult === 'ACK' || sendingResult === 'DELIVERED' || !sendingResult) {
+      if (
+        sendingResult === 'ACK' ||
+        sendingResult === 'DELIVERED' ||
+        !sendingResult
+      ) {
         peppol = PEPPOL_DELIVERY_STATUS.DELIVERED;
       }
     } else if (

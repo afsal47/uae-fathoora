@@ -117,7 +117,9 @@ export class QueueService implements OnModuleDestroy {
         if (isProduction) {
           throw new Error(message);
         }
-        this.logger.error(`${message} Falling back to inline for non-production.`);
+        this.logger.error(
+          `${message} Falling back to inline for non-production.`,
+        );
       }
       this.queueMode = 'inline';
       this.logger.warn(
@@ -129,7 +131,7 @@ export class QueueService implements OnModuleDestroy {
     this.queueMode = 'bullmq';
 
     const commonRedis = {
-      maxRetriesPerRequest: null as null,
+      maxRetriesPerRequest: null,
       enableReadyCheck: true,
       keepAlive: 10_000,
       connectTimeout: 10_000,
@@ -225,9 +227,7 @@ export class QueueService implements OnModuleDestroy {
         void this.inlineProcessor?.(job).catch((error: unknown) => {
           const message =
             error instanceof Error ? error.message : String(error);
-          this.logger.error(
-            `Inline invoice job ${jobId} failed: ${message}`,
-          );
+          this.logger.error(`Inline invoice job ${jobId} failed: ${message}`);
         });
       });
       return {
@@ -267,8 +267,7 @@ export class QueueService implements OnModuleDestroy {
       try {
         await existing.remove();
       } catch (error: unknown) {
-        const message =
-          error instanceof Error ? error.message : String(error);
+        const message = error instanceof Error ? error.message : String(error);
         this.logger.warn(
           `Could not remove prior job ${jobId} before re-enqueue: ${message}`,
         );
@@ -327,8 +326,7 @@ export class QueueService implements OnModuleDestroy {
     if (existing) {
       await existing.updateData({
         ...payload,
-        failedAt:
-          (existing.data as DeadLetterPayload).failedAt ?? failedAt,
+        failedAt: existing.data.failedAt ?? failedAt,
         lastFailedAt: failedAt,
       });
       this.logger.warn(
@@ -530,10 +528,7 @@ export class QueueService implements OnModuleDestroy {
       );
       return jobs.map((job) =>
         this.toJobView(job, 'permanently_failed', {
-          failedReason:
-            (job.data as DeadLetterPayload).failureReason ??
-            job.failedReason ??
-            null,
+          failedReason: job.data.failureReason ?? job.failedReason ?? null,
         }),
       );
     }
@@ -559,7 +554,7 @@ export class QueueService implements OnModuleDestroy {
         true,
       );
       for (const job of dlqJobs) {
-        const data = job.data as DeadLetterPayload;
+        const data = job.data;
         rows.push({
           jobId: String(job.id),
           invoiceId: data.invoiceId ?? null,
@@ -613,8 +608,7 @@ export class QueueService implements OnModuleDestroy {
       name: job.name,
       bucket,
       invoiceId,
-      tenantId:
-        typeof data.tenantId === 'string' ? data.tenantId : null,
+      tenantId: typeof data.tenantId === 'string' ? data.tenantId : null,
       attemptsMade: job.attemptsMade,
       maxAttempts: job.opts.attempts ?? this.attempts,
       timestamp: job.timestamp ?? null,

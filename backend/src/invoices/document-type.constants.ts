@@ -61,7 +61,8 @@ export type CreditNoteReasonCode = (typeof CREDIT_NOTE_REASON_CODES)[number];
 
 export const BILLING_CUSTOMIZATION_ID = 'urn:peppol:pint:billing-1@ae-1';
 export const BILLING_PROFILE_ID = 'urn:peppol:bis:billing';
-export const SELFBILLING_CUSTOMIZATION_ID = 'urn:peppol:pint:selfbilling-1@ae-1';
+export const SELFBILLING_CUSTOMIZATION_ID =
+  'urn:peppol:pint:selfbilling-1@ae-1';
 export const SELFBILLING_PROFILE_ID = 'urn:peppol:bis:selfbilling';
 
 /** Default Peppol EAS for UAE Tax Identification Number (TIN) */
@@ -111,11 +112,15 @@ export function buildProfileExecutionId(
 }
 
 export function isCreditNoteDocument(documentType: string): boolean {
-  return (CREDIT_NOTE_DOCUMENT_TYPES as readonly string[]).includes(documentType);
+  return (CREDIT_NOTE_DOCUMENT_TYPES as readonly string[]).includes(
+    documentType,
+  );
 }
 
 export function isSelfBilledDocument(documentType: string): boolean {
-  return (SELF_BILLED_DOCUMENT_TYPES as readonly string[]).includes(documentType);
+  return (SELF_BILLED_DOCUMENT_TYPES as readonly string[]).includes(
+    documentType,
+  );
 }
 
 export function getPeppolProfileIds(documentType: string): {
@@ -152,7 +157,9 @@ export function resolveDocumentTypeFromTaxMix(
   }
 
   const unique = [
-    ...new Set(vatCategories.map((c) => c.toUpperCase().trim()).filter(Boolean)),
+    ...new Set(
+      vatCategories.map((c) => c.toUpperCase().trim()).filter(Boolean),
+    ),
   ];
   const isPureCommercial =
     unique.length === 1 && (unique[0] === 'E' || unique[0] === 'O');

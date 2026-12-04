@@ -16,23 +16,20 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
-import {
-  DOCUMENT_TYPES,
-  type DocumentType,
-} from '../document-type.constants';
+import { DOCUMENT_TYPES, type DocumentType } from '../document-type.constants';
 
 export { DOCUMENT_TYPES, type DocumentType };
 
 export const VAT_CATEGORIES = [
-  'S',   // Standard rate
-  'Z',   // Zero-rated
-  'E',   // Exempt
-  'AE',  // Reverse charge
-  'O',   // Out of scope (services outside UAE VAT)
-  'K',   // Intra-GCC supply
-  'G',   // Export outside GCC
-  'L',   // Canary Islands
-  'M',   // Ceuta and Melilla
+  'S', // Standard rate
+  'Z', // Zero-rated
+  'E', // Exempt
+  'AE', // Reverse charge
+  'O', // Out of scope (services outside UAE VAT)
+  'K', // Intra-GCC supply
+  'G', // Export outside GCC
+  'L', // Canary Islands
+  'M', // Ceuta and Melilla
 ] as const;
 
 export type VatCategory = (typeof VAT_CATEGORIES)[number];
@@ -109,7 +106,9 @@ class LegalRegistrationDto {
   @MaxLength(100)
   registrationNumber?: string;
 
-  @ApiPropertyOptional({ description: 'Trade License number (BT-30, scheme TL)' })
+  @ApiPropertyOptional({
+    description: 'Trade License number (BT-30, scheme TL)',
+  })
   @IsOptional()
   @IsString()
   @MaxLength(100)
@@ -127,7 +126,9 @@ class LegalRegistrationDto {
   @MaxLength(100)
   passport?: string;
 
-  @ApiPropertyOptional({ description: 'Commercial registration / Cabinet Decision (scheme CD)' })
+  @ApiPropertyOptional({
+    description: 'Commercial registration / Cabinet Decision (scheme CD)',
+  })
   @IsOptional()
   @IsString()
   @MaxLength(100)
@@ -253,7 +254,11 @@ class AllowanceChargeDto {
 }
 
 class PaymentMeansDto {
-  @ApiProperty({ description: 'UNCL 4461 code: 10=cash, 30=credit transfer, 42=bank account, 48=bank card, 49=direct debit, 57=standing agreement, 58=SEPA', example: '30' })
+  @ApiProperty({
+    description:
+      'UNCL 4461 code: 10=cash, 30=credit transfer, 42=bank account, 48=bank card, 49=direct debit, 57=standing agreement, 58=SEPA',
+    example: '30',
+  })
   @IsString()
   @IsNotEmpty()
   @MaxLength(5)
@@ -338,7 +343,10 @@ class InvoicePeriodDto {
   @IsDateString()
   endDate?: string;
 
-  @ApiPropertyOptional({ description: 'UNCL 2005 code for tax point date: 3=invoice date, 35=delivery date, 432=paid date' })
+  @ApiPropertyOptional({
+    description:
+      'UNCL 2005 code for tax point date: 3=invoice date, 35=delivery date, 432=paid date',
+  })
   @IsOptional()
   @IsString()
   @MaxLength(5)
@@ -346,7 +354,9 @@ class InvoicePeriodDto {
 }
 
 class PrecedingInvoiceRefDto {
-  @ApiProperty({ description: 'Original invoice number being credited/debited' })
+  @ApiProperty({
+    description: 'Original invoice number being credited/debited',
+  })
   @IsString()
   @IsNotEmpty()
   id!: string;
@@ -390,7 +400,8 @@ class LineAllowanceChargeDto {
 
 class InvoiceLineDto {
   @ApiProperty({
-    description: 'Item name (BT-153). Also used as Description (IBT-154) when itemDescription is omitted.',
+    description:
+      'Item name (BT-153). Also used as Description (IBT-154) when itemDescription is omitted.',
   })
   @IsString()
   @IsNotEmpty()
@@ -398,7 +409,8 @@ class InvoiceLineDto {
   description!: string;
 
   @ApiPropertyOptional({
-    description: 'Item description (IBT-154). Defaults to description when omitted.',
+    description:
+      'Item description (IBT-154). Defaults to description when omitted.',
   })
   @IsOptional()
   @IsString()
@@ -411,7 +423,10 @@ class InvoiceLineDto {
   @Min(0.0001)
   quantity!: number;
 
-  @ApiPropertyOptional({ description: 'UN/ECE Rec 20 unit code', default: 'EA' })
+  @ApiPropertyOptional({
+    description: 'UN/ECE Rec 20 unit code',
+    default: 'EA',
+  })
   @IsOptional()
   @IsString()
   @MaxLength(10)
@@ -456,7 +471,9 @@ class InvoiceLineDto {
   @MaxLength(500)
   vatExemptionReason?: string;
 
-  @ApiPropertyOptional({ description: 'VAT exemption reason code (e.g. DL8.46.1)' })
+  @ApiPropertyOptional({
+    description: 'VAT exemption reason code (e.g. DL8.46.1)',
+  })
   @IsOptional()
   @IsString()
   @MaxLength(50)
@@ -471,19 +488,25 @@ class InvoiceLineDto {
   @MaxLength(50)
   rcmNatureCode?: string;
 
-  @ApiPropertyOptional({ description: 'Item classification code (e.g. commodity code)' })
+  @ApiPropertyOptional({
+    description: 'Item classification code (e.g. commodity code)',
+  })
   @IsOptional()
   @IsString()
   @MaxLength(50)
   classificationId?: string;
 
-  @ApiPropertyOptional({ description: 'Scheme for classificationId (e.g. SRV for services)' })
+  @ApiPropertyOptional({
+    description: 'Scheme for classificationId (e.g. SRV for services)',
+  })
   @IsOptional()
   @IsString()
   @MaxLength(20)
   classificationScheme?: string;
 
-  @ApiPropertyOptional({ description: 'Buyer accounting reference for this line' })
+  @ApiPropertyOptional({
+    description: 'Buyer accounting reference for this line',
+  })
   @IsOptional()
   @IsString()
   @MaxLength(100)
@@ -548,7 +571,9 @@ class TransactionFlagsDto {
   @Type(() => Boolean)
   disclosedAgentBilling?: boolean;
 
-  @ApiPropertyOptional({ description: 'Position 7 — Supply through e-commerce' })
+  @ApiPropertyOptional({
+    description: 'Position 7 — Supply through e-commerce',
+  })
   @IsOptional()
   @Type(() => Boolean)
   supplyThroughEcommerce?: boolean;
@@ -563,7 +588,9 @@ class TransactionFlagsDto {
   @Type(() => Boolean)
   exportOutsideGcc?: boolean;
 
-  @ApiPropertyOptional({ description: 'Informational — Intra-GCC (not a ProfileExecutionID bit)' })
+  @ApiPropertyOptional({
+    description: 'Informational — Intra-GCC (not a ProfileExecutionID bit)',
+  })
   @IsOptional()
   @Type(() => Boolean)
   intraGcc?: boolean;
@@ -642,7 +669,9 @@ export class CreateInvoiceDto {
   @IsDateString()
   issueDate!: string;
 
-  @ApiPropertyOptional({ description: 'Tax point date (defaults to issueDate)' })
+  @ApiPropertyOptional({
+    description: 'Tax point date (defaults to issueDate)',
+  })
   @IsOptional()
   @IsDateString()
   taxPointDate?: string;
@@ -659,7 +688,9 @@ export class CreateInvoiceDto {
   @Matches(/^[A-Z]{3}$/)
   currencyCode?: string;
 
-  @ApiPropertyOptional({ description: 'Tax reporting currency (defaults to AED)' })
+  @ApiPropertyOptional({
+    description: 'Tax reporting currency (defaults to AED)',
+  })
   @IsOptional()
   @IsString()
   @MaxLength(3)
@@ -727,7 +758,8 @@ export class CreateInvoiceDto {
 
   @ApiPropertyOptional({
     type: PrecedingInvoiceRefDto,
-    description: 'Required for credit/debit notes — references the original invoice',
+    description:
+      'Required for credit/debit notes — references the original invoice',
   })
   @IsOptional()
   @IsObject()
@@ -782,7 +814,10 @@ export class CreateInvoiceDto {
   @Type(() => OrderReferenceDto)
   orderReference?: OrderReferenceDto;
 
-  @ApiPropertyOptional({ type: [AllowanceChargeDto], description: 'Document-level allowances/charges' })
+  @ApiPropertyOptional({
+    type: [AllowanceChargeDto],
+    description: 'Document-level allowances/charges',
+  })
   @IsOptional()
   @IsArray()
   @ValidateNested({ each: true })
@@ -791,7 +826,8 @@ export class CreateInvoiceDto {
 
   @ApiPropertyOptional({
     type: TransactionFlagsDto,
-    description: 'UAE transaction type flags used to build ProfileExecutionID (BTAE-02)',
+    description:
+      'UAE transaction type flags used to build ProfileExecutionID (BTAE-02)',
   })
   @IsOptional()
   @IsObject()

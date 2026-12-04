@@ -17,7 +17,11 @@ import { TenantsService } from './tenants.service';
 @Controller('tenants')
 @UseGuards(AdminAuthGuard)
 @ApiSecurity('admin-key')
-@ApiHeader({ name: 'x-admin-key', required: true, description: 'Admin API key' })
+@ApiHeader({
+  name: 'x-admin-key',
+  required: true,
+  description: 'Admin API key',
+})
 export class TenantsController {
   constructor(private readonly tenantsService: TenantsService) {}
 

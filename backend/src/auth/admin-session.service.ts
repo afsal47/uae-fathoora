@@ -1,11 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import {
-  createHash,
-  createHmac,
-  randomBytes,
-  timingSafeEqual,
-} from 'crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import type { Request, Response } from 'express';
 import {
   appendSetCookie,
@@ -137,14 +132,23 @@ export class AdminSessionService {
     secure: boolean;
     sameSite: 'Strict' | 'Lax' | 'None';
   } {
-    const isProd = (this.config.get<string>('NODE_ENV') ?? '').toLowerCase() === 'production';
-    const secureFlag = (this.config.get<string>('COOKIE_SECURE') ?? '').toLowerCase();
-    const secure =
-      secureFlag === 'true' || (secureFlag !== 'false' && isProd);
+    const isProd =
+      (this.config.get<string>('NODE_ENV') ?? '').toLowerCase() ===
+      'production';
+    const secureFlag = (
+      this.config.get<string>('COOKIE_SECURE') ?? ''
+    ).toLowerCase();
+    const secure = secureFlag === 'true' || (secureFlag !== 'false' && isProd);
 
-    const sameSiteRaw = (this.config.get<string>('COOKIE_SAMESITE') ?? '').trim();
+    const sameSiteRaw = (
+      this.config.get<string>('COOKIE_SAMESITE') ?? ''
+    ).trim();
     let sameSite: 'Strict' | 'Lax' | 'None' = secure ? 'None' : 'Lax';
-    if (sameSiteRaw === 'Strict' || sameSiteRaw === 'Lax' || sameSiteRaw === 'None') {
+    if (
+      sameSiteRaw === 'Strict' ||
+      sameSiteRaw === 'Lax' ||
+      sameSiteRaw === 'None'
+    ) {
       sameSite = sameSiteRaw;
     }
     // SameSite=None requires Secure
@@ -161,7 +165,11 @@ export class AdminSessionService {
     return createHash('sha256').update(material).digest();
   }
 
-  private signToken(payload: { jti: string; iat: number; exp: number }): string {
+  private signToken(payload: {
+    jti: string;
+    iat: number;
+    exp: number;
+  }): string {
     const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
     const sig = createHmac('sha256', this.signingKey())
       .update(body)
