@@ -62,17 +62,32 @@ export class AspProviderResolverService {
     name: string;
     adapterMode: typeof ADAPTER_MODE.CUSTOM;
     hubLocal: boolean;
+    authType: string;
+    connectionHint: string;
+    connectionCredentialFields: Array<{
+      name: string;
+      label: string;
+      inputType: 'text' | 'password' | 'email';
+      required?: boolean;
+      secret?: boolean;
+    }>;
   }> {
     const labels: Record<string, string> = {
       EVATRA: 'EVATRA',
       HUB_INGEST: 'Hub Ingest (in-hub only)',
     };
-    return this.listRegisteredCodes().map((code) => ({
-      code,
-      name: labels[code] ?? code,
-      adapterMode: ADAPTER_MODE.CUSTOM,
-      hubLocal: this.isHubLocalAdapter(code),
-    }));
+    return this.listRegisteredCodes().map((code) => {
+      const profile = this.resolve(code).getSetupProfile();
+      return {
+        code,
+        name: labels[code] ?? code,
+        adapterMode: ADAPTER_MODE.CUSTOM,
+        hubLocal: profile.hubLocal,
+        authType: profile.authType,
+        connectionHint: profile.connectionHint,
+        connectionCredentialFields: profile.connectionCredentialFields,
+      };
+    });
   }
 
   isRegistered(providerCode: string, _adapterMode?: string | null): boolean {

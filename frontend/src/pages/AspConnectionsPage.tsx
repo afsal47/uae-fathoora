@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { CircleHelp, Pencil, Plus, RefreshCw, Search } from 'lucide-react';
+import { Pencil, Plus, RefreshCw, Search } from 'lucide-react';
 import ConfirmModal from '../components/ConfirmModal';
 import Modal from '../components/Modal';
 import SelectMenu from '../components/SelectMenu';
+import StatusBadge from '../components/StatusBadge';
 import StatusToggle from '../components/StatusToggle';
 import { useConfirmAction } from '../hooks/useConfirmAction';
 import {
@@ -10,88 +11,31 @@ import {
   aspProviderApi,
   legalEntityApi,
   tenantApi,
-  type AspApiConfig,
+  type AspAdapterCatalogItem,
   type AspConnection,
   type AspProvider,
   type LegalEntity,
   type Tenant,
 } from '../lib/api';
 
-const CONNECTION_FIELD_TOOLTIPS = {
-  legalEntity:
-    'Select the legal entity for which this ASP connection will be configured.',
-  aspProvider:
-    'Select an ACTIVE custom ASP adapter (EVATRA, HUB_INGEST, …) set up under ASP Adapters.',
-  environment:
-    'Select the ASP environment for this connection. Use SANDBOX for testing and PRODUCTION for live invoice processing.',
-  status:
-    'Select the connection status. ACTIVE enables this connection for invoice processing, while INACTIVE disables it.',
-  apiKey:
-    'Enter the API key provided by the selected ASP for authenticating this legal entity. Credentials are securely stored and must not be shared.',
-  portalEmail:
-    'Enter the ASP portal account email associated with the API key. This email is used during ASP authentication.',
-  accessToken:
-    'Enter the bearer access token issued by the ASP. Leave blank when editing to keep the existing token.',
-  username:
-    'Enter the Basic Auth username issued by the ASP for this legal entity.',
-  password:
-    'Enter the Basic Auth password issued by the ASP. Leave blank when editing to keep the existing password.',
-  clientId:
-    'Enter the OAuth2 client ID issued by the ASP for client-credentials authentication.',
-  clientSecret:
-    'Enter the OAuth2 client secret. Leave blank when editing to keep the existing secret.',
-  customCredential:
-    'Credential value required by this ASP auth configuration. Stored encrypted; never returned by the API.',
-} as const;
-
 type CredentialFieldDef = {
   name: string;
   label: string;
-  tooltip: string;
   inputType: 'password' | 'email' | 'text';
 };
 
-function FieldLabel({
-  label,
-  tooltip,
-}: {
-  label: string;
-  tooltip: string;
-}) {
-  return (
-    <span className="field-label-row">
-      <span>{label}</span>
-      <span className="field-tooltip">
-        <button
-          type="button"
-          className="field-tooltip-trigger"
-          aria-label={`Help: ${label}`}
-          tabIndex={0}
-        >
-          <CircleHelp size={14} aria-hidden="true" />
-        </button>
-        <span role="tooltip" className="field-tooltip-bubble">
-          {tooltip}
-        </span>
-      </span>
-    </span>
-  );
-}
-
 function Field({
   label,
-  tooltip,
   children,
   wide,
 }: {
   label: string;
-  tooltip: string;
   children: ReactNode;
   wide?: boolean;
 }) {
   return (
     <div className="field" style={wide ? { gridColumn: '1 / -1' } : undefined}>
-      <FieldLabel label={label} tooltip={tooltip} />
+      <label className="field-label">{label}</label>
       {children}
     </div>
   );
@@ -105,226 +49,38 @@ function readErrorMessage(err: unknown, fallback: string): string {
   return fallback;
 }
 
-function parseAuthConfigJson(raw?: string | null): Record<string, unknown> {
-  if (!raw?.trim()) return {};
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-  } catch {
-    /* ignore invalid JSON */
-  }
-  return {};
-}
-
-function resolveApiConfig(
-  provider: AspProvider | undefined,
-  environment: string,
-): AspApiConfig | undefined {
-  if (!provider?.apiConfigs?.length) return undefined;
-  const env = environment.toUpperCase();
-  return (
-    provider.apiConfigs.find((c) => c.environment.toUpperCase() === env) ??
-    provider.apiConfigs[0]
-  );
-}
-
 /**
- * Credential fields shown on Connections, driven by provider auth type / adapter.
- * Secrets are entered here; ASP Adapters configures endpoints / status for custom Nest adapters.
+ * Credential fields come from the Nest adapter catalog (GET /asp-providers/adapters).
+ * Host / paths / validation stay in adapter code — connections only collect tenant secrets.
  */
 function credentialFieldsForConnection(params: {
   provider?: AspProvider;
-  environment: string;
+  adapters: AspAdapterCatalogItem[];
 }): { authType: string; fields: CredentialFieldDef[]; hint: string } {
-  const provider = params.provider;
-  const code = (provider?.code ?? '').toUpperCase();
-  const adapterMode = (provider?.adapterMode ?? 'CUSTOM').toUpperCase();
-  const apiConfig = resolveApiConfig(provider, params.environment);
-  const authConfig = parseAuthConfigJson(apiConfig?.authConfigJson);
-  const authType = String(apiConfig?.authType ?? 'NONE').toUpperCase();
+  const code = (params.provider?.code ?? '').toUpperCase();
+  const catalogCode = code === 'GENERIC' ? 'EVATRA' : code;
+  const adapter = params.adapters.find((a) => a.code.toUpperCase() === catalogCode);
 
-  if (code === 'HUB_INGEST') {
+  if (!adapter) {
     return {
       authType: 'NONE',
       fields: [],
-      hint: 'HUB_INGEST is hub-only (source → hub). No outbound ASP credentials.',
+      hint:
+        'Unknown adapter. Add a Nest ASP adapter in code (like EvatraAdapter), then connect the tenant here.',
     };
   }
 
-  // EVATRA (and legacy GENERIC) use portal R-Auth: apiKey + email.
-  if (code === 'EVATRA' || code === 'GENERIC' || adapterMode === 'CUSTOM') {
-    if (adapterMode === 'CUSTOM') {
-      return {
-        authType: 'CUSTOM',
-        fields: [
-          {
-            name: 'apiKey',
-            label: 'API key',
-            tooltip: CONNECTION_FIELD_TOOLTIPS.apiKey,
-            inputType: 'password',
-          },
-          {
-            name: 'email',
-            label: 'Portal email',
-            tooltip: CONNECTION_FIELD_TOOLTIPS.portalEmail,
-            inputType: 'email',
-          },
-        ],
-        hint: 'Custom adapter credentials (e.g. EVATRA R-Auth).',
-      };
-    }
-  }
+  const fields: CredentialFieldDef[] = adapter.connectionCredentialFields.map((f) => ({
+    name: f.name,
+    label: f.label,
+    inputType: f.inputType,
+  }));
 
-  const field = (
-    name: string,
-    label: string,
-    tooltip: string,
-    inputType: CredentialFieldDef['inputType'] = 'password',
-  ): CredentialFieldDef => ({ name, label, tooltip, inputType });
-
-  switch (authType) {
-    case 'API_KEY': {
-      const keyName = String(authConfig.apiKeyCredentialKey ?? 'apiKey').trim() || 'apiKey';
-      return {
-        authType,
-        fields: [
-          field(
-            keyName,
-            keyName === 'apiKey' ? 'API key' : `API key (${keyName})`,
-            CONNECTION_FIELD_TOOLTIPS.apiKey,
-          ),
-        ],
-        hint: `API key authentication — stored as credentials.${keyName}.`,
-      };
-    }
-    case 'LOGIN_JWT': {
-      const keyName =
-        String(authConfig.apiKeyCredentialKey ?? 'apiKey').trim() || 'apiKey';
-      const emailKey =
-        String(authConfig.loginEmailCredentialKey ?? 'email').trim() || 'email';
-      return {
-        authType,
-        fields: [
-          field(
-            keyName,
-            keyName === 'apiKey' ? 'API key' : `API key (${keyName})`,
-            CONNECTION_FIELD_TOOLTIPS.apiKey,
-          ),
-          field(
-            emailKey,
-            emailKey === 'email' ? 'Portal email' : `Email (${emailKey})`,
-            CONNECTION_FIELD_TOOLTIPS.portalEmail,
-            'email',
-          ),
-        ],
-        hint: 'LOGIN_JWT — hub posts apiKey+email to login, then sends JWT on later calls.',
-      };
-    }
-    case 'BEARER': {
-      const keyName =
-        String(authConfig.tokenCredentialKey ?? 'accessToken').trim() || 'accessToken';
-      return {
-        authType,
-        fields: [
-          field(
-            keyName,
-            keyName === 'accessToken' ? 'Access token' : `Access token (${keyName})`,
-            CONNECTION_FIELD_TOOLTIPS.accessToken,
-          ),
-        ],
-        hint: 'Bearer token authentication.',
-      };
-    }
-    case 'BASIC': {
-      const userKey =
-        String(authConfig.usernameCredentialKey ?? 'username').trim() || 'username';
-      const passKey =
-        String(authConfig.passwordCredentialKey ?? 'password').trim() || 'password';
-      return {
-        authType,
-        fields: [
-          field(
-            userKey,
-            userKey === 'username' ? 'Username' : `Username (${userKey})`,
-            CONNECTION_FIELD_TOOLTIPS.username,
-            'text',
-          ),
-          field(
-            passKey,
-            passKey === 'password' ? 'Password' : `Password (${passKey})`,
-            CONNECTION_FIELD_TOOLTIPS.password,
-          ),
-        ],
-        hint: 'Basic authentication — username and password.',
-      };
-    }
-    case 'OAUTH2_CLIENT_CREDENTIALS': {
-      const idKey =
-        String(authConfig.clientIdCredentialKey ?? 'clientId').trim() || 'clientId';
-      const secretKey =
-        String(authConfig.clientSecretCredentialKey ?? 'clientSecret').trim() ||
-        'clientSecret';
-      return {
-        authType,
-        fields: [
-          field(
-            idKey,
-            idKey === 'clientId' ? 'Client ID' : `Client ID (${idKey})`,
-            CONNECTION_FIELD_TOOLTIPS.clientId,
-            'text',
-          ),
-          field(
-            secretKey,
-            secretKey === 'clientSecret' ? 'Client secret' : `Client secret (${secretKey})`,
-            CONNECTION_FIELD_TOOLTIPS.clientSecret,
-          ),
-        ],
-        hint: 'OAuth2 client-credentials — client ID and secret.',
-      };
-    }
-    case 'CUSTOM_HEADERS': {
-      const credentialHeaders =
-        authConfig.credentialHeaders &&
-        typeof authConfig.credentialHeaders === 'object' &&
-        !Array.isArray(authConfig.credentialHeaders)
-          ? (authConfig.credentialHeaders as Record<string, string>)
-          : {};
-      const keys = [...new Set(Object.values(credentialHeaders).map((v) => String(v).trim()).filter(Boolean))];
-      if (keys.length === 0) {
-        return {
-          authType,
-          fields: [
-            field('apiKey', 'API key', CONNECTION_FIELD_TOOLTIPS.apiKey),
-          ],
-          hint: 'Custom header auth — enter credential values referenced by the provider auth settings.',
-        };
-      }
-      return {
-        authType,
-        fields: keys.map((key) =>
-          field(key, key, CONNECTION_FIELD_TOOLTIPS.customCredential),
-        ),
-        hint: 'Custom header auth — credentials mapped into request headers.',
-      };
-    }
-    case 'NONE':
-      return {
-        authType,
-        fields: [],
-        hint: 'No credentials required for this provider auth type.',
-      };
-    default:
-      return {
-        authType,
-        fields: [
-          field('apiKey', 'API key', CONNECTION_FIELD_TOOLTIPS.apiKey),
-          field('email', 'Portal email', CONNECTION_FIELD_TOOLTIPS.portalEmail, 'email'),
-        ],
-        hint: 'Enter credentials required by this ASP.',
-      };
-  }
+  return {
+    authType: adapter.authType,
+    fields,
+    hint: adapter.connectionHint,
+  };
 }
 
 function collectCredentialsFromForm(
@@ -341,31 +97,17 @@ function collectCredentialsFromForm(
 
 function ConnectionCredentialFields({
   fields,
-  authType,
-  hint,
   existingKeys,
 }: {
   fields: CredentialFieldDef[];
-  authType: string;
-  hint: string;
   existingKeys?: string[];
 }) {
-  if (fields.length === 0) {
-    return (
-      <p className="text-xs" style={{ gridColumn: '1 / -1', opacity: 0.8 }}>
-        {hint}
-      </p>
-    );
-  }
+  if (fields.length === 0) return null;
 
   return (
     <>
-      <p className="text-xs" style={{ gridColumn: '1 / -1', opacity: 0.8 }}>
-        Auth type: <strong>{authType}</strong>. {hint} Secrets are encrypted; leave blank when
-        editing to keep existing values.
-      </p>
       {fields.map((field) => (
-        <Field key={field.name} label={field.label} tooltip={field.tooltip}>
+        <Field key={field.name} label={field.label}>
           <input
             className="input"
             name={field.name}
@@ -386,6 +128,7 @@ function ConnectionCredentialFields({
 export default function AspConnectionsPage() {
   const [tenants, setTenants] = useState<Tenant[]>([]);
   const [providers, setProviders] = useState<AspProvider[]>([]);
+  const [adapters, setAdapters] = useState<AspAdapterCatalogItem[]>([]);
   const [legalEntities, setLegalEntities] = useState<LegalEntity[]>([]);
   const [connections, setConnections] = useState<AspConnection[]>([]);
   const [selectedTenant, setSelectedTenant] = useState('');
@@ -404,9 +147,11 @@ export default function AspConnectionsPage() {
   const [createEnvironment, setCreateEnvironment] = useState<'SANDBOX' | 'PRODUCTION'>(
     'SANDBOX',
   );
+  const [createStatus, setCreateStatus] = useState<'ACTIVE' | 'INACTIVE'>('INACTIVE');
   const [editEnvironment, setEditEnvironment] = useState<'SANDBOX' | 'PRODUCTION'>(
     'SANDBOX',
   );
+  const [editStatus, setEditStatus] = useState<'ACTIVE' | 'INACTIVE'>('INACTIVE');
   const { ask, confirmProps } = useConfirmAction();
 
   const showToast = (type: 'success' | 'error', message: string) => {
@@ -415,10 +160,15 @@ export default function AspConnectionsPage() {
   };
 
   useEffect(() => {
-    Promise.all([tenantApi.list(), aspProviderApi.list()])
-      .then(([t, p]) => {
+    Promise.all([
+      tenantApi.list(),
+      aspProviderApi.list(),
+      aspProviderApi.listAdapters(),
+    ])
+      .then(([t, p, a]) => {
         setTenants(t);
         setProviders(p);
+        setAdapters(a);
         if (t.length > 0) setSelectedTenant(t[0].id);
         const selectable = p.filter((row) => {
           const mode = (row.adapterMode ?? 'CUSTOM').toUpperCase();
@@ -507,9 +257,9 @@ export default function AspConnectionsPage() {
     () =>
       credentialFieldsForConnection({
         provider: createProvider,
-        environment: createEnvironment,
+        adapters,
       }),
-    [createProvider, createEnvironment],
+    [createProvider, adapters],
   );
 
   const editProvider =
@@ -518,9 +268,9 @@ export default function AspConnectionsPage() {
     () =>
       credentialFieldsForConnection({
         provider: editProvider,
-        environment: editEnvironment,
+        adapters,
       }),
-    [editProvider, editEnvironment],
+    [editProvider, adapters],
   );
 
   const handleCreate = (e: React.FormEvent<HTMLFormElement>) => {
@@ -532,10 +282,11 @@ export default function AspConnectionsPage() {
     const data: Record<string, unknown> = {
       legalEntityId: String(fd.get('legalEntityId')),
       aspProviderId: String(fd.get('aspProviderId')),
-      environment: String(fd.get('environment')),
-      status: String(fd.get('status') ?? 'INACTIVE'),
-      credentials,
+      environment: createEnvironment,
+      // Controlled status — do not rely on hidden FormData (breaks for adapters with no credential fields).
+      status: createStatus,
     };
+    if (credentials) data.credentials = credentials;
 
     setShowForm(false);
     window.setTimeout(() => {
@@ -570,10 +321,11 @@ export default function AspConnectionsPage() {
     const connectionId = editing.id;
 
     const data: Record<string, unknown> = {
-      environment: String(fd.get('environment')),
-      status: String(fd.get('status') ?? editing.status),
-      credentials,
+      environment: editEnvironment,
+      // Controlled status — FormData missed ACTIVE/INACTIVE for HUB_INGEST (no credential inputs).
+      status: editStatus,
     };
+    if (credentials) data.credentials = credentials;
 
     setEditing(null);
     window.setTimeout(() => {
@@ -596,55 +348,6 @@ export default function AspConnectionsPage() {
         },
       );
     }, 0);
-  };
-
-  const handleActivate = (connection: AspConnection, nextStatus: 'ACTIVE' | 'INACTIVE') => {
-    const activating = nextStatus === 'ACTIVE';
-    const label = `${connection.legalEntity?.code ?? 'Legal entity'} · ${connection.environment}`;
-    ask(
-      {
-        title: activating ? 'Activate connection?' : 'Deactivate connection?',
-        description: activating
-          ? `Activate ${label}? This becomes the active ${connection.environment} ASP for invoice processing.`
-          : `Deactivate ${label}? Invoice submissions will stop using this connection until you activate it again.`,
-        confirmLabel: activating ? 'Activate' : 'Deactivate',
-        tone: activating ? 'primary' : 'danger',
-      },
-      async () => {
-        setError('');
-        try {
-          await aspConnectionApi.update(selectedTenant, connection.id, {
-            status: nextStatus,
-          });
-          // Update UI immediately so Activate ↔ Deactivate swaps without waiting on reload.
-          setConnections((prev) =>
-            prev.map((row) => {
-              if (row.id === connection.id) {
-                return { ...row, status: nextStatus };
-              }
-              if (
-                activating &&
-                row.legalEntityId === connection.legalEntityId &&
-                row.environment === connection.environment &&
-                row.status === 'ACTIVE'
-              ) {
-                return { ...row, status: 'INACTIVE' };
-              }
-              return row;
-            }),
-          );
-          showToast(
-            'success',
-            activating ? 'Connection activated' : 'Connection deactivated',
-          );
-          await reloadConnections(selectedTenant);
-        } catch (err: unknown) {
-          const message = readErrorMessage(err, 'Failed to update connection');
-          setError(message);
-          showToast('error', message);
-        }
-      },
-    );
   };
 
   const usedEnvironmentsForCreate = useMemo(() => {
@@ -718,6 +421,7 @@ export default function AspConnectionsPage() {
                   .map((c) => c.environment.toUpperCase()),
               );
               setCreateEnvironment(used.has('SANDBOX') ? 'PRODUCTION' : 'SANDBOX');
+              setCreateStatus('INACTIVE');
               setShowForm(true);
             }}
           >
@@ -805,7 +509,7 @@ export default function AspConnectionsPage() {
                   <th>Status</th>
                   <th>Credentials</th>
                   <th>Last test</th>
-                  <th className="cell-actions" aria-label="Actions" />
+                  <th className="cell-actions">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -814,9 +518,17 @@ export default function AspConnectionsPage() {
                     <td className="cell-strong">{c.legalEntity?.code ?? c.legalEntityId}</td>
                     <td>{c.aspProvider?.code ?? c.aspProviderId}</td>
                     <td>{c.environment}</td>
-                    <td>{c.status}</td>
+                    <td>
+                      <StatusBadge status={c.status} />
+                    </td>
                     <td>{(c.credentialKeys ?? []).join(', ') || '—'}</td>
-                    <td>{c.lastTestStatus ?? '—'}</td>
+                    <td>
+                      {c.lastTestStatus ? (
+                        <StatusBadge status={c.lastTestStatus} />
+                      ) : (
+                        '—'
+                      )}
+                    </td>
                     <td className="cell-actions">
                       <div className="table-actions">
                         <button
@@ -829,6 +541,7 @@ export default function AspConnectionsPage() {
                             setEditEnvironment(
                               c.environment === 'PRODUCTION' ? 'PRODUCTION' : 'SANDBOX',
                             );
+                            setEditStatus(c.status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE');
                             setEditing(c);
                           }}
                         >
@@ -837,27 +550,16 @@ export default function AspConnectionsPage() {
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
+                          disabled={c.status !== 'ACTIVE'}
+                          title={
+                            c.status === 'ACTIVE'
+                              ? 'Test connection'
+                              : 'Activate the connection in Edit before testing'
+                          }
                           onClick={() => void handleTest(c)}
                         >
                           Test
                         </button>
-                        {c.status === 'ACTIVE' ? (
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm btn-action-status"
-                            onClick={() => handleActivate(c, 'INACTIVE')}
-                          >
-                            Deactivate
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            className="btn btn-primary btn-sm btn-action-status"
-                            onClick={() => handleActivate(c, 'ACTIVE')}
-                          >
-                            Activate
-                          </button>
-                        )}
                       </div>
                     </td>
                   </tr>
@@ -878,7 +580,7 @@ export default function AspConnectionsPage() {
       >
         <form onSubmit={handleCreate} className="form-grid">
           {error ? <p className="form-error">{error}</p> : null}
-          <Field label="Legal entity" tooltip={CONNECTION_FIELD_TOOLTIPS.legalEntity}>
+          <Field label="Legal entity">
             <select
               className="input"
               name="legalEntityId"
@@ -902,7 +604,7 @@ export default function AspConnectionsPage() {
               ))}
             </select>
           </Field>
-          <Field label="ASP adapter" tooltip={CONNECTION_FIELD_TOOLTIPS.aspProvider}>
+          <Field label="ASP adapter">
             <select
               className="input"
               name="aspProviderId"
@@ -924,7 +626,7 @@ export default function AspConnectionsPage() {
               )}
             </select>
           </Field>
-          <Field label="Environment" tooltip={CONNECTION_FIELD_TOOLTIPS.environment}>
+          <Field label="Environment">
             {availableCreateEnvironments.length === 0 ? (
               <>
                 <input type="hidden" name="environment" value={createEnvironment} />
@@ -956,14 +658,13 @@ export default function AspConnectionsPage() {
               </select>
             )}
           </Field>
-          <Field label="Status" tooltip={CONNECTION_FIELD_TOOLTIPS.status}>
-            <StatusToggle />
+          <Field label="Status">
+            <StatusToggle
+              active={createStatus === 'ACTIVE'}
+              onActiveChange={(on) => setCreateStatus(on ? 'ACTIVE' : 'INACTIVE')}
+            />
           </Field>
-          <ConnectionCredentialFields
-            fields={createCreds.fields}
-            authType={createCreds.authType}
-            hint={createCreds.hint}
-          />
+          <ConnectionCredentialFields fields={createCreds.fields} />
           <div className="form-actions">
             <button
               type="submit"
@@ -994,7 +695,7 @@ export default function AspConnectionsPage() {
         {editing ? (
           <form key={editing.id} onSubmit={handleUpdate} className="form-grid">
             {error ? <p className="form-error">{error}</p> : null}
-            <Field label="Legal entity" tooltip={CONNECTION_FIELD_TOOLTIPS.legalEntity}>
+            <Field label="Legal entity">
               <input
                 className="input is-locked"
                 disabled
@@ -1003,7 +704,7 @@ export default function AspConnectionsPage() {
                 }`}
               />
             </Field>
-            <Field label="ASP provider" tooltip={CONNECTION_FIELD_TOOLTIPS.aspProvider}>
+            <Field label="ASP provider">
               <input
                 className="input is-locked"
                 disabled
@@ -1012,7 +713,7 @@ export default function AspConnectionsPage() {
                 }`}
               />
             </Field>
-            <Field label="Environment" tooltip={CONNECTION_FIELD_TOOLTIPS.environment}>
+            <Field label="Environment">
               <select
                 className="input"
                 name="environment"
@@ -1035,13 +736,16 @@ export default function AspConnectionsPage() {
                 ))}
               </select>
             </Field>
-            <Field label="Status" tooltip={CONNECTION_FIELD_TOOLTIPS.status}>
-              <StatusToggle defaultActive={editing.status === 'ACTIVE'} />
+            <Field label="Status">
+              <StatusToggle
+                active={editStatus === 'ACTIVE'}
+                onActiveChange={(on) => setEditStatus(on ? 'ACTIVE' : 'INACTIVE')}
+                activeLabel="Active"
+                inactiveLabel="Inactive"
+              />
             </Field>
             <ConnectionCredentialFields
               fields={editCreds.fields}
-              authType={editCreds.authType}
-              hint={editCreds.hint}
               existingKeys={editing.credentialKeys}
             />
             <div className="form-actions">

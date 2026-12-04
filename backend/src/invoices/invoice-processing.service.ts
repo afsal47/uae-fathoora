@@ -343,7 +343,10 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
               type: EVENT_TYPE.SUBMISSION_SUCCEEDED,
               fromStatus: INVOICE_STATUS.SUBMITTING,
               toStatus: result.status,
-              message: `Invoice submitted to ASP provider ${runtime.providerCode}.`,
+              message:
+                result.response?.['hubLocal'] === true
+                  ? `Invoice accepted in hub only (${runtime.providerCode}; not forwarded to ASP).`
+                  : `Invoice submitted to ASP provider ${runtime.providerCode}.`,
             },
           },
         },

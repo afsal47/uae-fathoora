@@ -8,7 +8,8 @@ import InvoicesPage from './pages/InvoicesPage';
 import AspProvidersPage from './pages/AspProvidersPage';
 import AspConnectionsPage from './pages/AspConnectionsPage';
 import AspSubmissionsPage from './pages/AspSubmissionsPage';
-import LoginPage, { RequireAdmin } from './pages/LoginPage';
+import { RequireAdmin } from './components/RequireAdmin';
+import LoginPage from './pages/LoginPage';
 
 export default function App() {
   return (

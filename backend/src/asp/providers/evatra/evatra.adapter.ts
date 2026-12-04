@@ -1,5 +1,7 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import {
+  AspAdapterSetupProfile,
   AspConnectionTestResult,
   AspDeleteItemResult,
   AspDeleteResult,
@@ -20,13 +22,15 @@ import {
   AspTddDetailResult,
 } from '../../asp.types';
 import { EvatraAuthService } from './evatra-auth.service';
+import { buildEvatraSetupProfile } from './evatra.defaults';
 import { EvatraRequestMapper } from './evatra-request.mapper';
 import { EvatraResponseMapper } from './evatra-response.mapper';
 import { EvatraStatusMapper } from './evatra-status.mapper';
 
 /**
  * EVATRA ASP integration.
- * Provider-specific URLs, R-Auth, JSON fields and status parsing stay here.
+ * Host, paths, R-Auth shape, and status parsing live here.
+ * Admin connections only store tenant apiKey + portal email.
  */
 @Injectable()
 export class EvatraAdapter implements AspProviderAdapter {
@@ -34,11 +38,16 @@ export class EvatraAdapter implements AspProviderAdapter {
   private readonly logger = new Logger(EvatraAdapter.name);
 
   constructor(
+    private readonly config: ConfigService,
     private readonly auth: EvatraAuthService,
     private readonly requestMapper: EvatraRequestMapper,
     private readonly responseMapper: EvatraResponseMapper,
     private readonly statusMapper: EvatraStatusMapper,
   ) {}
+
+  getSetupProfile(): AspAdapterSetupProfile {
+    return buildEvatraSetupProfile(this.config);
+  }
 
   async submitInvoice(context: AspSubmissionContext): Promise<AspSubmissionResult> {
     const runtime = context.runtime;
@@ -164,7 +173,7 @@ export class EvatraAdapter implements AspProviderAdapter {
   /**
    * Prefer GET /invoice/get-document-status-by-tracking?companyId&trackingId when
    * companyId is known. Fall back to GET /invoice/document-status/{trackingId}.
-   * Admin-configured statusPathTemplate still wins (path or query style).
+   * Adapter-owned statusPathTemplate (path or query style).
    */
   private buildDocumentStatusUrl(
     runtime: AspRuntimeCredentials,

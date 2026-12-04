@@ -100,8 +100,8 @@ export default function AspProvidersPage() {
       <div className="panel">
         {providers.length === 0 ? (
           <div className="panel-empty">
-            No adapters found. Seed or register EVATRA / HUB_INGEST in the
-            database first.
+            No adapters found. Register EVATRA / HUB_INGEST (or a new Nest
+            adapter) in the backend, then refresh.
           </div>
         ) : filteredProviders.length === 0 ? (
           <div className="panel-empty">No adapters match your search.</div>
