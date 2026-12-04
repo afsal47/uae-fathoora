@@ -1,6 +1,8 @@
 /// *
 ///  * ASP connection for a legal entity.
-///  * Business rule: at most one ACTIVE connection per (legalEntityId, environment).
+///  * Business rules:
+///  * - at most one connection per (legalEntityId, environment) — one SANDBOX + one PRODUCTION
+///  * - at most one ACTIVE connection per (legalEntityId, environment)
 model AspConnection {
   id                 String                 @id @default(uuid()) @db.NVarChar(250)
   tenantId           String                 @db.NVarChar(250)

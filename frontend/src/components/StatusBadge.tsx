@@ -9,6 +9,17 @@ const colors: Record<string, string> = {
   FAILED: 'badge-danger',
   SUBMISSION_UNKNOWN: 'badge-warning',
   CANCELLED: 'badge-neutral',
+  PENDING: 'badge-warning',
+  RECEIVED: 'badge-info',
+  UNKNOWN: 'badge-warning',
+  NOT_APPLICABLE: 'badge-neutral',
+  HUB_INGEST_ACCEPTED: 'badge-info',
+  ACTIVE: 'badge-success',
+  INACTIVE: 'badge-danger',
+  OK: 'badge-success',
+  PASS: 'badge-success',
+  PASSED: 'badge-success',
+  ERROR: 'badge-danger',
 };
 
 export default function StatusBadge({ status }: { status: string }) {

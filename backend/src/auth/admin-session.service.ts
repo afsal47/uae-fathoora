@@ -17,14 +17,13 @@ import {
 export const ADMIN_SESSION_COOKIE = 'eih_admin_session';
 export const ADMIN_CSRF_COOKIE = 'eih_csrf';
 
-type SessionRecord = {
-  expiresAt: number;
-  createdAt: number;
-};
-
 @Injectable()
 export class AdminSessionService {
-  private readonly sessions = new Map<string, SessionRecord>();
+  /**
+   * Logout blacklist only. Valid sessions are proven by the signed cookie
+   * (survives Nest watch restarts). Revocations are best-effort in-process.
+   */
+  private readonly revoked = new Map<string, number>();
 
   constructor(private readonly config: ConfigService) {}
 
@@ -40,7 +39,6 @@ export class AdminSessionService {
     const jti = randomBytes(24).toString('base64url');
     const now = Date.now();
     const expiresAt = now + this.sessionTtlMs;
-    this.sessions.set(jti, { createdAt: now, expiresAt });
 
     const token = this.signToken({ jti, iat: now, exp: expiresAt });
     const csrfToken = randomBytes(32).toString('base64url');
@@ -72,7 +70,7 @@ export class AdminSessionService {
     if (raw) {
       const payload = this.verifyToken(raw);
       if (payload?.jti) {
-        this.sessions.delete(payload.jti);
+        this.revoked.set(payload.jti, payload.exp);
       }
     }
 
@@ -88,9 +86,13 @@ export class AdminSessionService {
   }
 
   /**
-   * Validates HttpOnly session cookie against in-memory registry (supports logout).
+   * Validates HttpOnly session cookie by signature + expiry.
+   * Does not require an in-memory session row, so Nest watch restarts
+   * do not force the admin UI to log in again.
    */
   validateSessionCookie(request: Request): boolean {
+    this.pruneRevoked();
+
     const cookies = parseCookies(request);
     const raw = cookies[ADMIN_SESSION_COOKIE];
     if (!raw) return false;
@@ -98,13 +100,7 @@ export class AdminSessionService {
     const payload = this.verifyToken(raw);
     if (!payload) return false;
 
-    // Server-managed registry: logout + process restart both invalidate sessions.
-    const record = this.sessions.get(payload.jti);
-    if (!record) {
-      return false;
-    }
-    if (record.expiresAt <= Date.now()) {
-      this.sessions.delete(payload.jti);
+    if (this.revoked.has(payload.jti)) {
       return false;
     }
     return true;
@@ -126,6 +122,15 @@ export class AdminSessionService {
 
   adminKeysMatch(provided: string, expected: string): boolean {
     return this.equalStrings(provided, expected);
+  }
+
+  private pruneRevoked() {
+    const now = Date.now();
+    for (const [jti, exp] of this.revoked) {
+      if (exp <= now) {
+        this.revoked.delete(jti);
+      }
+    }
   }
 
   private cookieOptions(): {

@@ -1,4 +1,13 @@
-/** Provider-independent internal lifecycle stages. */
+/**
+ * Provider-independent internal lifecycle stages.
+ *
+ * Keep these layers separate:
+ * - `hubStatus` / invoice.status — Hub workflow outcome (queued, submitted, accepted, …)
+ * - `hubProcessingStatus` — Hub ingest/validation stage
+ * - `aspSubmissionStatus` — Real ASP submission outcome (never invent ASP accept for hub-local adapters)
+ * - `providerStatusRaw` — Adapter/ASP raw string (e.g. HUB_INGEST_ACCEPTED vs EVATRA processStatus)
+ * - peppol / tax — Downstream Peppol delivery and tax reporting only
+ */
 
 export const HUB_PROCESSING_STATUS = {
   RECEIVED: 'RECEIVED',
@@ -13,6 +22,11 @@ export const ASP_SUBMISSION_STATUS = {
   FAILED: 'FAILED',
   /** Hub could not confirm ASP accept/reject (e.g. timeout after send). */
   UNKNOWN: 'UNKNOWN',
+  /**
+   * No ASP submission path for this field usage (reserved).
+   * For HUB_INGEST, prefer aligning aspSubmissionStatus with hubStatus (e.g. both ACCEPTED).
+   */
+  NOT_APPLICABLE: 'NOT_APPLICABLE',
 } as const;
 
 export const PEPPOL_DELIVERY_STATUS = {
@@ -20,6 +34,8 @@ export const PEPPOL_DELIVERY_STATUS = {
   DELIVERED: 'DELIVERED',
   REJECTED: 'REJECTED',
   FAILED: 'FAILED',
+  /** No Peppol path (hub-local ingest). */
+  NOT_APPLICABLE: 'NOT_APPLICABLE',
 } as const;
 
 export const TAX_REPORTING_STATUS = {
@@ -27,6 +43,8 @@ export const TAX_REPORTING_STATUS = {
   REPORTED: 'REPORTED',
   REJECTED: 'REJECTED',
   FAILED: 'FAILED',
+  /** No tax-reporting path (hub-local ingest). */
+  NOT_APPLICABLE: 'NOT_APPLICABLE',
 } as const;
 
 export type HubProcessingStatus =

@@ -1,12 +1,11 @@
 import axios from 'axios';
 import { useEffect, useState } from 'react';
-import { Navigate, Outlet } from 'react-router-dom';
+import { Navigate } from 'react-router-dom';
 import { Eye, EyeOff, Shield } from 'lucide-react';
 import {
   checkAdminSession,
   clearLegacyAdminKeyStorage,
   loginAdmin,
-  logoutAdminSession,
 } from '../lib/api';
 
 export default function LoginPage() {
@@ -26,6 +25,7 @@ export default function LoginPage() {
           setAuthed(ok);
         }
       } catch {
+        // Hub briefly down (watch restart) — stay on login form, do not clear a live cookie.
         if (!cancelled) {
           setAuthed(false);
         }
@@ -141,47 +141,4 @@ export default function LoginPage() {
       </div>
     </div>
   );
-}
-
-export function RequireAdmin() {
-  const [ready, setReady] = useState(false);
-  const [ok, setOk] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const valid = await checkAdminSession();
-        if (!cancelled) {
-          setOk(valid);
-        }
-      } catch {
-        if (!cancelled) {
-          setOk(false);
-        }
-      } finally {
-        if (!cancelled) {
-          setReady(true);
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  if (!ready) {
-    return <div className="loading-state min-h-screen">Loading…</div>;
-  }
-
-  if (!ok) {
-    return <Navigate to="/login" replace />;
-  }
-
-  return <Outlet />;
-}
-
-export async function logoutAdmin() {
-  await logoutAdminSession();
-  window.location.href = '/login';
 }

@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import {
+  AspAdapterSetupProfile,
   AspConnectionTestResult,
   AspDeleteResult,
   AspDocumentStatusResult,
@@ -21,6 +22,7 @@ import {
   PEPPOL_DELIVERY_STATUS,
   TAX_REPORTING_STATUS,
 } from '../../status/internal-status';
+import { buildHubIngestSetupProfile } from './hub-ingest.defaults';
 
 /**
  * Hub-only ingest fixture (no outbound ASP).
@@ -35,6 +37,10 @@ export class HubIngestAdapter implements AspProviderAdapter {
   readonly provider = 'HUB_INGEST';
   private readonly logger = new Logger(HubIngestAdapter.name);
   private readonly statuses = new Map<string, AspDocumentStatusResult['status']>();
+
+  getSetupProfile(): AspAdapterSetupProfile {
+    return buildHubIngestSetupProfile();
+  }
 
   async submitInvoice(context: AspSubmissionContext): Promise<AspSubmissionResult> {
     if (process.env.HUB_INGEST_ENABLED !== 'true') {
@@ -51,6 +57,7 @@ export class HubIngestAdapter implements AspProviderAdapter {
     );
 
     return {
+      // Hub workflow terminal success for this fixture — NOT an EVATRA/ASP accept.
       status: 'ACCEPTED',
       aspMessageId: hubRef,
       aspReferenceId: hubRef,
@@ -59,21 +66,24 @@ export class HubIngestAdapter implements AspProviderAdapter {
         hubIngest: true,
         invoiceId: context.invoice.id,
         invoiceNumber: context.invoice.invoiceNumber,
+        forwardedToAsp: false,
       },
       response: {
         provider: 'HUB_INGEST',
         hubLocal: true,
         forwardedToAsp: false,
-        status: 'ACCEPTED',
+        status: 'HUB_INGEST_ACCEPTED',
         hubReferenceId: hubRef,
       },
       normalized: {
+        // Keep hub status and ASP submission status aligned (same value).
         hubStatus: 'ACCEPTED',
         hubProcessingStatus: HUB_PROCESSING_STATUS.RECEIVED,
-        // Never submitted to an ASP.
-        aspSubmissionStatus: ASP_SUBMISSION_STATUS.PENDING,
-        peppolDeliveryStatus: PEPPOL_DELIVERY_STATUS.PENDING,
-        taxReportingStatus: TAX_REPORTING_STATUS.PENDING,
+        aspSubmissionStatus: ASP_SUBMISSION_STATUS.ACCEPTED,
+        // No Peppol/tax path for hub-local ingest.
+        peppolDeliveryStatus: PEPPOL_DELIVERY_STATUS.NOT_APPLICABLE,
+        taxReportingStatus: TAX_REPORTING_STATUS.NOT_APPLICABLE,
+        // Raw still identifies hub-local fixture (not EVATRA).
         providerStatusRaw: 'HUB_INGEST_ACCEPTED',
         providerResponseCode: '200',
         eventTimestamp: new Date(),
@@ -101,16 +111,19 @@ export class HubIngestAdapter implements AspProviderAdapter {
         provider: 'HUB_INGEST',
         hubLocal: true,
         forwardedToAsp: false,
-        status,
+        status: 'HUB_INGEST_ACCEPTED',
         trackingId,
       },
       normalized: {
         hubStatus: status,
         hubProcessingStatus: HUB_PROCESSING_STATUS.RECEIVED,
-        aspSubmissionStatus: ASP_SUBMISSION_STATUS.PENDING,
-        peppolDeliveryStatus: PEPPOL_DELIVERY_STATUS.PENDING,
-        taxReportingStatus: TAX_REPORTING_STATUS.PENDING,
-        providerStatusRaw: status,
+        aspSubmissionStatus:
+          status === 'ACCEPTED'
+            ? ASP_SUBMISSION_STATUS.ACCEPTED
+            : ASP_SUBMISSION_STATUS.PENDING,
+        peppolDeliveryStatus: PEPPOL_DELIVERY_STATUS.NOT_APPLICABLE,
+        taxReportingStatus: TAX_REPORTING_STATUS.NOT_APPLICABLE,
+        providerStatusRaw: 'HUB_INGEST_ACCEPTED',
         eventTimestamp: new Date(),
       },
     };

@@ -16,18 +16,7 @@ import { AspUrlValidator } from './asp-url.validator';
 import { buildAspConfigSnapshot } from './api-config/config-snapshot';
 import { parseAndValidateMappings } from './api-config/mapping.validator';
 import { AspProviderResolverService } from './asp-provider-resolver.service';
-
-const DEFAULT_EVATRA_LOGIN = '/auth/login';
-/** Prefer detailed by-tracking poll (needs companyId + trackingId query params). */
-const DEFAULT_EVATRA_STATUS = '/invoice/get-document-status-by-tracking';
-const DEFAULT_EVATRA_RETRY = '/peppol/tdd/retry-failed';
-const DEFAULT_EVATRA_GET_TDD = '/peppol/get-tdd';
-const DEFAULT_EVATRA_WITHDRAW_TDD = '/peppol/tdd/withdraw';
-const DEFAULT_EVATRA_INVALID_DOCUMENTS = '/peppol/invalid-documents';
-const DEFAULT_EVATRA_INVOICE_MLS_LIST = '/peppol/invoice-mls-list';
-const DEFAULT_EVATRA_TDD_MLS_LIST = '/peppol/tdd-mls-list';
-const DEFAULT_EVATRA_DELETE = '/invoice/erp/{documentId}';
-const DEFAULT_EVATRA_DELETE_BULK = '/invoice/erp/delete';
+import { EVATRA_PATHS } from './providers/evatra/evatra.defaults';
 
 @Injectable()
 export class AspConnectionResolverService {
@@ -202,6 +191,9 @@ export class AspConnectionResolverService {
       credentials.email = tenantFallback.email;
     }
 
+    const adapter = this.providerResolver.resolve(providerCode, { adapterMode });
+    const endpoints = adapter.getSetupProfile().resolveEndpoints(connection.environment);
+
     return {
       connectionId: connection.id,
       tenantId: connection.tenantId,
@@ -210,17 +202,17 @@ export class AspConnectionResolverService {
       environment: connection.environment,
       origin: '',
       submitUrl: '',
-      loginPath: DEFAULT_EVATRA_LOGIN,
-      statusPathTemplate: DEFAULT_EVATRA_STATUS,
-      retryTddPath: DEFAULT_EVATRA_RETRY,
-      getTddPath: DEFAULT_EVATRA_GET_TDD,
-      withdrawTddPath: DEFAULT_EVATRA_WITHDRAW_TDD,
-      invalidDocumentsPath: DEFAULT_EVATRA_INVALID_DOCUMENTS,
-      invoiceMlsListPath: DEFAULT_EVATRA_INVOICE_MLS_LIST,
-      tddMlsListPath: DEFAULT_EVATRA_TDD_MLS_LIST,
-      invoiceDeletePath: DEFAULT_EVATRA_DELETE,
-      invoiceDeleteBulkPath: DEFAULT_EVATRA_DELETE_BULK,
-      timeoutMs: 30_000,
+      loginPath: endpoints?.loginPath ?? '',
+      statusPathTemplate: endpoints?.statusPath ?? '',
+      retryTddPath: endpoints?.retryTddPath ?? '',
+      getTddPath: endpoints?.getTddPath ?? '',
+      withdrawTddPath: endpoints?.withdrawTddPath ?? '',
+      invalidDocumentsPath: endpoints?.invalidDocumentsPath ?? '',
+      invoiceMlsListPath: endpoints?.invoiceMlsListPath ?? '',
+      tddMlsListPath: endpoints?.tddMlsListPath ?? '',
+      invoiceDeletePath: endpoints?.invoiceDeletePath ?? '',
+      invoiceDeleteBulkPath: endpoints?.invoiceDeleteBulkPath ?? '',
+      timeoutMs: endpoints?.timeoutMs ?? 30_000,
       credentials,
     };
   }
@@ -319,100 +311,132 @@ export class AspConnectionResolverService {
 
     const hubLocal = isHubLocalAdapterCode(runtime.providerCode);
 
-    if (!apiConfig) {
-      if (hubLocal) {
-        // Hub-local ingest: source → hub only; no external ASP endpoints required.
-        runtime.origin = '';
-        runtime.submitUrl = '';
-        return runtime;
-      }
+    if (hubLocal) {
+      // Hub-local ingest: source → hub only; no external ASP endpoints required.
+      runtime.origin = '';
+      runtime.submitUrl = '';
+      return runtime;
+    }
+
+    // Adapter-wise setup: host + paths come from the Nest adapter (env/code).
+    // Connection stores only that adapter's tenant secrets (EVATRA: apiKey + email).
+    // Legacy seeded apiConfig.baseUrl / credentials.baseUrl remain as fallbacks only.
+    const adapter = this.providerResolver.resolve(runtime.providerCode, {
+      adapterMode: ADAPTER_MODE.CUSTOM,
+    });
+    const endpoints = adapter
+      .getSetupProfile()
+      .resolveEndpoints(connection.environment);
+    const adapterBaseUrl = endpoints?.baseUrl?.trim() ?? '';
+    const seededBaseUrl = apiConfig?.baseUrl?.trim() ?? '';
+    const legacyCredentialBaseUrl = runtime.credentials.baseUrl?.trim() ?? '';
+    const baseUrl = adapterBaseUrl || seededBaseUrl || legacyCredentialBaseUrl;
+    const invoiceSubmitPath = endpoints?.invoiceSubmitPath?.trim() ?? '';
+    const loginPath = endpoints?.loginPath ?? runtime.loginPath;
+    const statusPath = endpoints?.statusPath ?? runtime.statusPathTemplate;
+    if (endpoints?.timeoutMs) runtime.timeoutMs = endpoints.timeoutMs;
+    else if (apiConfig?.timeoutMs) runtime.timeoutMs = apiConfig.timeoutMs;
+    runtime.loginPath = loginPath;
+    runtime.statusPathTemplate = statusPath;
+    if (endpoints) {
+      runtime.retryTddPath = endpoints.retryTddPath;
+      runtime.getTddPath = endpoints.getTddPath;
+      runtime.withdrawTddPath = endpoints.withdrawTddPath;
+      runtime.invalidDocumentsPath = endpoints.invalidDocumentsPath;
+      runtime.invoiceMlsListPath = endpoints.invoiceMlsListPath;
+      runtime.tddMlsListPath = endpoints.tddMlsListPath;
+      runtime.invoiceDeletePath = endpoints.invoiceDeletePath;
+      runtime.invoiceDeleteBulkPath = endpoints.invoiceDeleteBulkPath;
+    }
+
+    if (!baseUrl) {
       throw new BadRequestException(
-        `No active ASP API config for provider ${runtime.providerCode} (${connection.environment}). Configure it under ASP Providers.`,
+        `ASP adapter ${runtime.providerCode} has no base URL. Set it on the adapter in backend env ` +
+          `(e.g. EVATRA_BASE_URL / EVATRA_SANDBOX_BASE_URL / EVATRA_PRODUCTION_BASE_URL).`,
       );
     }
 
-    if (apiConfig.loginPath) runtime.loginPath = apiConfig.loginPath;
-    if (apiConfig.statusPath) runtime.statusPathTemplate = apiConfig.statusPath;
-    if (apiConfig.timeoutMs) runtime.timeoutMs = apiConfig.timeoutMs;
+    const requireHttps =
+      connection.environment.toUpperCase() === 'PRODUCTION' ||
+      (process.env.NODE_ENV ?? '').toLowerCase() === 'production';
 
-    const baseUrl = apiConfig.baseUrl?.trim();
-    const invoiceSubmitPath = apiConfig.invoiceSubmitPath?.trim();
-
-    if (!hubLocal) {
-      if (!baseUrl || !invoiceSubmitPath) {
-        throw new BadRequestException(
-          `ASP API config for ${runtime.providerCode} (${connection.environment}) needs baseUrl and invoiceSubmitPath.`,
-        );
+    try {
+      const validatedBase = await this.aspUrls.assertSafeUrl(baseUrl, {
+        requireHttps,
+      });
+      runtime.origin = validatedBase.origin;
+      const submitUrl = invoiceSubmitPath
+        ? new URL(invoiceSubmitPath, validatedBase).toString()
+        : validatedBase.toString();
+      await this.aspUrls.assertRequestUrl(submitUrl, runtime.origin, {
+        requireHttps,
+        skipDns: true,
+      });
+      runtime.submitUrl = submitUrl;
+    } catch (error) {
+      if (error instanceof BadRequestException) {
+        throw error;
       }
-
-      const requireHttps =
-        connection.environment.toUpperCase() === 'PRODUCTION' ||
-        (process.env.NODE_ENV ?? '').toLowerCase() === 'production';
-
-      try {
-        const validatedBase = await this.aspUrls.assertSafeUrl(baseUrl, {
-          requireHttps,
-        });
-        runtime.origin = validatedBase.origin;
-        const submitUrl = new URL(invoiceSubmitPath, validatedBase).toString();
-        await this.aspUrls.assertRequestUrl(submitUrl, runtime.origin, {
-          requireHttps,
-          skipDns: true,
-        });
-        runtime.submitUrl = submitUrl;
-      } catch (error) {
-        if (error instanceof BadRequestException) {
-          throw error;
-        }
-        throw new BadRequestException(
-          `ASP API config for ${runtime.providerCode} (${connection.environment}) has an invalid baseUrl or invoiceSubmitPath.`,
-        );
-      }
-    } else {
-      runtime.origin = '';
-      runtime.submitUrl = '';
+      throw new BadRequestException(
+        `ASP adapter ${runtime.providerCode} has an invalid baseUrl or submit path.`,
+      );
     }
 
+    // Pin a lightweight snapshot for audit — no config-driven mapping engine.
     const adapterMode = ADAPTER_MODE.CUSTOM;
-
-    const mappings = parseAndValidateMappings({
-      authType: (apiConfig as { authType?: string }).authType,
-      authConfigJson: (apiConfig as { authConfigJson?: string | null }).authConfigJson,
-      httpMethod: (apiConfig as { httpMethod?: string }).httpMethod,
-      contentType: (apiConfig as { contentType?: string }).contentType,
-      statusHttpMethod: (apiConfig as { statusHttpMethod?: string }).statusHttpMethod,
-      statusContentType: (apiConfig as { statusContentType?: string }).statusContentType,
-      retryMaxAttempts: (apiConfig as { retryMaxAttempts?: number }).retryMaxAttempts,
-      retryBackoffMs: (apiConfig as { retryBackoffMs?: number }).retryBackoffMs,
-      headerMappingsJson: (apiConfig as { headerMappingsJson?: string | null })
-        .headerMappingsJson,
-      statusHeaderMappingsJson: (
-        apiConfig as { statusHeaderMappingsJson?: string | null }
-      ).statusHeaderMappingsJson,
-      requestMappingJson: (apiConfig as { requestMappingJson?: string | null })
-        .requestMappingJson,
-      statusRequestMappingJson: (
-        apiConfig as { statusRequestMappingJson?: string | null }
-      ).statusRequestMappingJson,
-      responseMappingJson: (apiConfig as { responseMappingJson?: string | null })
-        .responseMappingJson,
-    });
-
     const configVersion =
-      (apiConfig as { configVersion?: number }).configVersion ?? 1;
+      (apiConfig as { configVersion?: number } | null)?.configVersion ?? 1;
+    const syntheticApiConfig = {
+      id: apiConfig?.id ?? `adapter:${runtime.providerCode}`,
+      baseUrl,
+      loginPath,
+      invoiceSubmitPath,
+      statusPath,
+      timeoutMs: runtime.timeoutMs,
+      authType: 'LOGIN_JWT',
+      authConfigJson: null,
+      httpMethod: 'POST',
+      contentType: 'application/json',
+      statusHttpMethod: 'GET',
+      statusContentType: 'application/json',
+      retryMaxAttempts: 0,
+      retryBackoffMs: 1000,
+      headerMappingsJson: null,
+      statusHeaderMappingsJson: null,
+      requestMappingJson: null,
+      statusRequestMappingJson: null,
+      responseMappingJson: null,
+      configVersion,
+      activeVersionId:
+        pinnedVersion?.id ??
+        (apiConfig as { activeVersionId?: string | null } | null)?.activeVersionId ??
+        null,
+    };
+    const mappings = parseAndValidateMappings({
+      authType: syntheticApiConfig.authType,
+      authConfigJson: syntheticApiConfig.authConfigJson,
+      httpMethod: syntheticApiConfig.httpMethod,
+      contentType: syntheticApiConfig.contentType,
+      statusHttpMethod: syntheticApiConfig.statusHttpMethod,
+      statusContentType: syntheticApiConfig.statusContentType,
+      retryMaxAttempts: syntheticApiConfig.retryMaxAttempts,
+      retryBackoffMs: syntheticApiConfig.retryBackoffMs,
+      headerMappingsJson: null,
+      statusHeaderMappingsJson: null,
+      requestMappingJson: null,
+      statusRequestMappingJson: null,
+      responseMappingJson: null,
+    });
     const snapshot = buildAspConfigSnapshot({
-      apiConfig: apiConfig as never,
+      apiConfig: syntheticApiConfig as never,
       providerCode: runtime.providerCode,
       adapterMode,
       mappings,
     });
 
     runtime.integrationConfig = {
-      apiConfigId: apiConfig.id,
-      apiConfigVersionId:
-        pinnedVersion?.id ??
-        (apiConfig as { activeVersionId?: string | null }).activeVersionId ??
-        null,
+      apiConfigId: syntheticApiConfig.id,
+      apiConfigVersionId: syntheticApiConfig.activeVersionId,
       configVersion,
       adapterMode,
       httpMethod: mappings.httpMethod,
@@ -426,7 +450,10 @@ export class AspConnectionResolverService {
       headerMappings: mappings.headerMappings,
       statusHeaderMappings: mappings.statusHeaderMappings,
       requestMapping: mappings.requestMapping as Record<string, unknown>,
-      statusRequestMapping: mappings.statusRequestMapping as Record<string, unknown>,
+      statusRequestMapping: mappings.statusRequestMapping as Record<
+        string,
+        unknown
+      >,
       responseMapping: mappings.responseMapping as Record<string, unknown>,
       snapshot,
     };
@@ -464,16 +491,16 @@ export class AspConnectionResolverService {
       environment: 'PRODUCTION',
       origin,
       submitUrl: url,
-      loginPath: DEFAULT_EVATRA_LOGIN,
-      statusPathTemplate: DEFAULT_EVATRA_STATUS,
-      retryTddPath: DEFAULT_EVATRA_RETRY,
-      getTddPath: DEFAULT_EVATRA_GET_TDD,
-      withdrawTddPath: DEFAULT_EVATRA_WITHDRAW_TDD,
-      invalidDocumentsPath: DEFAULT_EVATRA_INVALID_DOCUMENTS,
-      invoiceMlsListPath: DEFAULT_EVATRA_INVOICE_MLS_LIST,
-      tddMlsListPath: DEFAULT_EVATRA_TDD_MLS_LIST,
-      invoiceDeletePath: DEFAULT_EVATRA_DELETE,
-      invoiceDeleteBulkPath: DEFAULT_EVATRA_DELETE_BULK,
+      loginPath: EVATRA_PATHS.login,
+      statusPathTemplate: EVATRA_PATHS.status,
+      retryTddPath: EVATRA_PATHS.retryTdd,
+      getTddPath: EVATRA_PATHS.getTdd,
+      withdrawTddPath: EVATRA_PATHS.withdrawTdd,
+      invalidDocumentsPath: EVATRA_PATHS.invalidDocuments,
+      invoiceMlsListPath: EVATRA_PATHS.invoiceMlsList,
+      tddMlsListPath: EVATRA_PATHS.tddMlsList,
+      invoiceDeletePath: EVATRA_PATHS.invoiceDelete,
+      invoiceDeleteBulkPath: EVATRA_PATHS.invoiceDeleteBulk,
       timeoutMs: 30_000,
       credentials: { apiKey, email },
     };

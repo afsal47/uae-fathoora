@@ -62,10 +62,14 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (r) => r,
   (error) => {
+    // Only force login on a confirmed expired/invalid session — never on
+    // network/proxy errors while Nest is restarting after a code change.
     if (
       axios.isAxiosError(error) &&
       error.response?.status === 401 &&
-      !String(error.config?.url ?? '').includes('/admin/auth/login')
+      error.response.data !== undefined &&
+      !String(error.config?.url ?? '').includes('/admin/auth/login') &&
+      !String(error.config?.url ?? '').includes('/admin/auth/me')
     ) {
       const path = window.location.pathname;
       if (path !== '/login') {
@@ -255,6 +259,14 @@ export type Invoice = {
   sourceSystemDCNoteId?: string | null;
   documentType: string;
   status: string;
+  /** Hub ingest/validation stage (RECEIVED, QUEUED, …). */
+  hubProcessingStatus?: string | null;
+  /** Real ASP submission outcome (PENDING, ACCEPTED, NOT_APPLICABLE, …). */
+  aspSubmissionStatus?: string | null;
+  peppolDeliveryStatus?: string | null;
+  taxReportingStatus?: string | null;
+  /** Adapter/ASP raw status — e.g. HUB_INGEST_ACCEPTED vs EVATRA processStatus. */
+  providerStatusRaw?: string | null;
   issueDate: string;
   currencyCode: string;
   sellerName: string;
@@ -353,11 +365,22 @@ export type AspProvider = {
 };
 
 /** Nest-registered custom adapter from GET /asp-providers/adapters */
+export type AspAdapterCredentialField = {
+  name: string;
+  label: string;
+  inputType: 'text' | 'password' | 'email';
+  required?: boolean;
+  secret?: boolean;
+};
+
 export type AspAdapterCatalogItem = {
   code: string;
   name: string;
   adapterMode: 'CUSTOM';
   hubLocal: boolean;
+  authType: string;
+  connectionHint: string;
+  connectionCredentialFields: AspAdapterCredentialField[];
   alreadyConfigured: boolean;
   providerId?: string | null;
   providerStatus?: string | null;
@@ -413,13 +436,10 @@ export const aspProviderApi = {
       .then((r) => r.data),
   update: (id: string, data: Record<string, unknown>) =>
     api.patch<AspProvider>(`/asp-providers/${id}`, data).then((r) => r.data),
+  /** Read-only seeded endpoint settings (adapter-owned; not admin-editable). */
   listApiConfigs: (providerId: string) =>
     api
       .get<AspApiConfig[]>(`/asp-providers/${providerId}/api-configs`)
-      .then((r) => r.data),
-  upsertApiConfig: (providerId: string, data: Record<string, unknown>) =>
-    api
-      .put<AspApiConfig>(`/asp-providers/${providerId}/api-configs`, data)
       .then((r) => r.data),
 };
 

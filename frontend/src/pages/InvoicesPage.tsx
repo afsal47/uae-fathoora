@@ -392,6 +392,25 @@ function InvoiceXml({ invoiceId }: { invoiceId: number }) {
   );
 }
 
+function LifecycleStatus({
+  label,
+  value,
+}: {
+  label: string;
+  value?: string | null;
+}) {
+  return (
+    <div>
+      <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--color-ink-subtle)]">
+        {label}
+      </p>
+      <div className="mt-1">
+        {value ? <StatusBadge status={value} /> : <span className="text-sm text-[var(--color-ink-subtle)]">—</span>}
+      </div>
+    </div>
+  );
+}
+
 function InvoiceDetails({ inv }: { inv: Invoice }) {
   const src = inv.sourcePayload ?? null;
   const extraSource = additionalSourceFields(src);
@@ -452,6 +471,24 @@ function InvoiceDetails({ inv }: { inv: Invoice }) {
               <pre className="mt-1 whitespace-pre-wrap break-words font-sans text-sm text-red-700">
                 {inv.lastSubmissionError}
               </pre>
+            </div>
+          )}
+        </div>
+      </Section>
+
+      <Section title="Status lifecycle">
+        <div className="grid grid-cols-2 items-start gap-x-8 gap-y-4 md:grid-cols-4">
+          <LifecycleStatus label="Hub status" value={inv.status} />
+          <LifecycleStatus label="Hub processing" value={inv.hubProcessingStatus} />
+          <LifecycleStatus label="ASP submission" value={inv.aspSubmissionStatus} />
+          <LifecycleStatus label="Provider raw" value={inv.providerStatusRaw} />
+          <LifecycleStatus label="Peppol delivery" value={inv.peppolDeliveryStatus} />
+          <LifecycleStatus label="Tax reporting" value={inv.taxReportingStatus} />
+          {inv.providerStatusRaw?.startsWith('HUB_INGEST') && (
+            <div className="col-span-2 md:col-span-4 border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900">
+              Hub-local ingest (`HUB_INGEST`) — hub and ASP submission statuses are
+              aligned as Accepted. Provider raw shows hub-local accept; invoice was
+              not forwarded to EVATRA/Peppol.
             </div>
           )}
         </div>

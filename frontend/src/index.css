@@ -1060,7 +1060,8 @@ textarea.input {
 }
 
 .modal-overlay.is-elevated {
-  z-index: 60;
+  /* Above Radix Dialog (z-50) so confirm actions stay clickable. */
+  z-index: 80;
 }
 
 @media (min-width: 640px) {

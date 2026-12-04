@@ -256,8 +256,50 @@ export class AspSubmissionError extends Error {
   }
 }
 
+/** Per-adapter admin connection field (tenant secrets only — not host/paths). */
+export type AspAdapterCredentialField = {
+  name: string;
+  label: string;
+  inputType: 'text' | 'password' | 'email';
+  required?: boolean;
+  secret?: boolean;
+};
+
+/** Adapter-owned endpoints for one environment (from env/code, not admin mapping UI). */
+export type AspAdapterEndpointDefaults = {
+  baseUrl: string;
+  loginPath: string;
+  invoiceSubmitPath: string;
+  statusPath: string;
+  retryTddPath: string;
+  getTddPath: string;
+  withdrawTddPath: string;
+  invalidDocumentsPath: string;
+  invoiceMlsListPath: string;
+  tddMlsListPath: string;
+  invoiceDeletePath: string;
+  invoiceDeleteBulkPath: string;
+  timeoutMs: number;
+};
+
+/**
+ * How this Nest adapter is set up in Admin.
+ * Another ASP = another adapter implementing its own profile
+ * (different auth fields, host env vars, validation rules).
+ */
+export type AspAdapterSetupProfile = {
+  authType: string;
+  hubLocal: boolean;
+  connectionHint: string;
+  connectionCredentialFields: AspAdapterCredentialField[];
+  /** null = hub-local (no outbound ASP host). */
+  resolveEndpoints(environment: string): AspAdapterEndpointDefaults | null;
+};
+
 export interface AspProviderAdapter {
   readonly provider: string;
+  /** Adapter-owned setup: credential fields + environment endpoints. */
+  getSetupProfile(): AspAdapterSetupProfile;
   submitInvoice(context: AspSubmissionContext): Promise<AspSubmissionResult>;
   getDocumentStatus(
     runtime: AspRuntimeCredentials,
