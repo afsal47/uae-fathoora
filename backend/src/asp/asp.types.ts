@@ -111,12 +111,7 @@ export type AspSubmissionResult = {
 export type AspDocumentStatusResult = {
   status: Extract<
     InvoiceStatus,
-    | 'SUBMITTED'
-    | 'ACCEPTED'
-    | 'COMPLETED'
-    | 'REJECTED'
-    | 'FAILED'
-    | 'CANCELLED'
+    'SUBMITTED' | 'ACCEPTED' | 'COMPLETED' | 'REJECTED' | 'FAILED' | 'CANCELLED'
   >;
   trackingId?: string;
   /** Provider invoice UUID used by Peppol TDD retry/withdraw (not trackingId). */
@@ -365,7 +360,11 @@ export type AspProviderWithConfigs = AspProvider & {
 };
 
 /** Custom Nest adapters registered in code. */
-export const REGISTERED_ADAPTER_CODES = ['EVATRA', 'GENERIC', 'HUB_INGEST'] as const;
+export const REGISTERED_ADAPTER_CODES = [
+  'EVATRA',
+  'GENERIC',
+  'HUB_INGEST',
+] as const;
 export type RegisteredAdapterCode = (typeof REGISTERED_ADAPTER_CODES)[number];
 
 /**

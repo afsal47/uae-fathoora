@@ -63,14 +63,15 @@ export class QueueRecoveryService implements OnModuleInit, OnModuleDestroy {
       60_000,
     );
 
-    this.logger.log(
-      `Queue auto-recovery started (every ${intervalMs}ms).`,
-    );
+    this.logger.log(`Queue auto-recovery started (every ${intervalMs}ms).`);
 
-    this.bootTimer = setTimeout(() => {
-      void this.tick();
-      this.interval = setInterval(() => void this.tick(), intervalMs);
-    }, Math.min(8_000, intervalMs));
+    this.bootTimer = setTimeout(
+      () => {
+        void this.tick();
+        this.interval = setInterval(() => void this.tick(), intervalMs);
+      },
+      Math.min(8_000, intervalMs),
+    );
   }
 
   onModuleDestroy() {

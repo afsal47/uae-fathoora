@@ -191,8 +191,12 @@ export class AspConnectionResolverService {
       credentials.email = tenantFallback.email;
     }
 
-    const adapter = this.providerResolver.resolve(providerCode, { adapterMode });
-    const endpoints = adapter.getSetupProfile().resolveEndpoints(connection.environment);
+    const adapter = this.providerResolver.resolve(providerCode, {
+      adapterMode,
+    });
+    const endpoints = adapter
+      .getSetupProfile()
+      .resolveEndpoints(connection.environment);
 
     return {
       connectionId: connection.id,
@@ -264,14 +268,16 @@ export class AspConnectionResolverService {
       >;
       apiConfig = {
         ...parent,
-        baseUrl: (snapshot.baseUrl as string | null | undefined) ?? parent.baseUrl,
+        baseUrl:
+          (snapshot.baseUrl as string | null | undefined) ?? parent.baseUrl,
         loginPath:
           (snapshot.loginPath as string | null | undefined) ?? parent.loginPath,
         invoiceSubmitPath:
           (snapshot.invoiceSubmitPath as string | null | undefined) ??
           parent.invoiceSubmitPath,
         statusPath:
-          (snapshot.statusPath as string | null | undefined) ?? parent.statusPath,
+          (snapshot.statusPath as string | null | undefined) ??
+          parent.statusPath,
         httpMethod: String(snapshot.httpMethod ?? parent.httpMethod),
         statusHttpMethod: String(
           snapshot.statusHttpMethod ?? parent.statusHttpMethod ?? 'GET',
@@ -282,13 +288,17 @@ export class AspConnectionResolverService {
           : parent.authConfigJson,
         contentType: String(snapshot.contentType ?? parent.contentType),
         statusContentType: String(
-          snapshot.statusContentType ?? parent.statusContentType ?? 'application/json',
+          snapshot.statusContentType ??
+            parent.statusContentType ??
+            'application/json',
         ),
         timeoutMs: Number(snapshot.timeoutMs ?? parent.timeoutMs),
         retryMaxAttempts: Number(
           snapshot.retryMaxAttempts ?? parent.retryMaxAttempts,
         ),
-        retryBackoffMs: Number(snapshot.retryBackoffMs ?? parent.retryBackoffMs),
+        retryBackoffMs: Number(
+          snapshot.retryBackoffMs ?? parent.retryBackoffMs,
+        ),
         headerMappingsJson: snapshot.headerMappings
           ? JSON.stringify(snapshot.headerMappings)
           : parent.headerMappingsJson,
@@ -409,7 +419,8 @@ export class AspConnectionResolverService {
       configVersion,
       activeVersionId:
         pinnedVersion?.id ??
-        (apiConfig as { activeVersionId?: string | null } | null)?.activeVersionId ??
+        (apiConfig as { activeVersionId?: string | null } | null)
+          ?.activeVersionId ??
         null,
     };
     const mappings = parseAndValidateMappings({
@@ -441,7 +452,7 @@ export class AspConnectionResolverService {
       adapterMode,
       httpMethod: mappings.httpMethod,
       authType: mappings.authType,
-      authConfig: mappings.authConfig as Record<string, unknown>,
+      authConfig: mappings.authConfig,
       contentType: mappings.contentType,
       statusHttpMethod: mappings.statusHttpMethod,
       statusContentType: mappings.statusContentType,
@@ -449,12 +460,9 @@ export class AspConnectionResolverService {
       retryBackoffMs: mappings.retryBackoffMs,
       headerMappings: mappings.headerMappings,
       statusHeaderMappings: mappings.statusHeaderMappings,
-      requestMapping: mappings.requestMapping as Record<string, unknown>,
-      statusRequestMapping: mappings.statusRequestMapping as Record<
-        string,
-        unknown
-      >,
-      responseMapping: mappings.responseMapping as Record<string, unknown>,
+      requestMapping: mappings.requestMapping,
+      statusRequestMapping: mappings.statusRequestMapping,
+      responseMapping: mappings.responseMapping,
       snapshot,
     };
 
@@ -481,7 +489,7 @@ export class AspConnectionResolverService {
     const providerCode =
       tenant.aspProvider?.toUpperCase() === 'FAKE'
         ? 'EVATRA'
-        : (tenant.aspProvider?.toUpperCase() || 'EVATRA');
+        : tenant.aspProvider?.toUpperCase() || 'EVATRA';
 
     return {
       connectionId: `legacy:${tenant.id}`,

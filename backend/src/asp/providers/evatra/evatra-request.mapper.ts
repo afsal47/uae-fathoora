@@ -17,15 +17,21 @@ export class EvatraRequestMapper {
     // Prefer AspConnection credential overrides, then tenant settings. No silent hardcodes.
     const invoiceType =
       context.runtime.credentials.invoiceType?.trim() ||
-      (context.tenant as { aspInvoiceType?: string | null }).aspInvoiceType?.trim() ||
+      (
+        context.tenant as { aspInvoiceType?: string | null }
+      ).aspInvoiceType?.trim() ||
       '';
     const businessType =
       context.runtime.credentials.businessType?.trim() ||
-      (context.tenant as { aspBusinessType?: string | null }).aspBusinessType?.trim() ||
+      (
+        context.tenant as { aspBusinessType?: string | null }
+      ).aspBusinessType?.trim() ||
       '';
     const invoiceSource =
       context.runtime.credentials.invoiceSource?.trim() ||
-      (context.tenant as { aspInvoiceSource?: string | null }).aspInvoiceSource?.trim() ||
+      (
+        context.tenant as { aspInvoiceSource?: string | null }
+      ).aspInvoiceSource?.trim() ||
       '';
 
     const missing: string[] = [];

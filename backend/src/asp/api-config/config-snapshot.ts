@@ -23,7 +23,7 @@ export function buildAspConfigSnapshot(params: {
     statusHttpMethod: mappings.statusHttpMethod,
     authType: mappings.authType,
     // authConfig without any accidental secret-looking nested values
-    authConfig: sanitizeAuthConfig(mappings.authConfig as Record<string, unknown>),
+    authConfig: sanitizeAuthConfig(mappings.authConfig),
     contentType: mappings.contentType,
     statusContentType: mappings.statusContentType,
     timeoutMs: apiConfig.timeoutMs,
@@ -38,7 +38,9 @@ export function buildAspConfigSnapshot(params: {
   };
 }
 
-function sanitizeAuthConfig(config: Record<string, unknown>): Record<string, unknown> {
+function sanitizeAuthConfig(
+  config: Record<string, unknown>,
+): Record<string, unknown> {
   const blocked = new Set([
     'clientSecret',
     'password',
@@ -50,13 +52,16 @@ function sanitizeAuthConfig(config: Record<string, unknown>): Record<string, unk
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(config ?? {})) {
     if (blocked.has(key.toLowerCase())) continue;
-    if (typeof value === 'string' && /secret|password|token/i.test(key)) continue;
+    if (typeof value === 'string' && /secret|password|token/i.test(key))
+      continue;
     out[key] = value;
   }
   return out;
 }
 
-export function maskApiConfigForApi<T extends Record<string, unknown>>(row: T): T {
+export function maskApiConfigForApi<T extends Record<string, unknown>>(
+  row: T,
+): T {
   // No encrypted secret columns on api config today; keep helper for consistency.
   return row;
 }

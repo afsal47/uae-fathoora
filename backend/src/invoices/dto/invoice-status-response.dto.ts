@@ -72,13 +72,15 @@ export class InvoiceStatusResponseDto {
   status: string;
 
   @ApiPropertyOptional({
-    description: 'Internal hub processing stage (RECEIVED / VALIDATION_FAILED / QUEUED)',
+    description:
+      'Internal hub processing stage (RECEIVED / VALIDATION_FAILED / QUEUED)',
     nullable: true,
   })
   hubProcessingStatus?: string | null;
 
   @ApiPropertyOptional({
-    description: 'Internal ASP submission stage (PENDING / ACCEPTED / REJECTED / FAILED)',
+    description:
+      'Internal ASP submission stage (PENDING / ACCEPTED / REJECTED / FAILED)',
     nullable: true,
   })
   aspSubmissionStatus?: string | null;
@@ -110,7 +112,8 @@ export class InvoiceStatusResponseDto {
   aspMessageId?: string | null;
 
   @ApiPropertyOptional({
-    description: 'ASP tracking / reference id — show in IBMS “ASP reference” column',
+    description:
+      'ASP tracking / reference id — show in IBMS “ASP reference” column',
     example: '03ddcf81-8ece-46f6-a454-00482a8595a3',
     nullable: true,
   })

@@ -22,7 +22,11 @@ import { AdminSubmissionsService } from './admin-submissions.service';
 @Controller('admin')
 @UseGuards(AdminAuthGuard)
 @ApiSecurity('admin-key')
-@ApiHeader({ name: 'x-admin-key', required: true, description: 'Admin API key' })
+@ApiHeader({
+  name: 'x-admin-key',
+  required: true,
+  description: 'Admin API key',
+})
 export class AdminOpsController {
   constructor(
     private readonly companies: AdminCompaniesService,

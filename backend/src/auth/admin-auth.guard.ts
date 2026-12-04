@@ -31,7 +31,9 @@ export class AdminAuthGuard implements CanActivate {
         );
       }
       if (!this.sessions.adminKeysMatch(headerKey, expected)) {
-        throw new UnauthorizedException('Invalid or missing admin credentials.');
+        throw new UnauthorizedException(
+          'Invalid or missing admin credentials.',
+        );
       }
       (request as Request & { adminAuthMethod?: string }).adminAuthMethod =
         'api-key';

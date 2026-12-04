@@ -29,7 +29,11 @@ import { InvoicesService } from './invoices.service';
 @Controller('admin/invoices')
 @UseGuards(AdminAuthGuard)
 @ApiSecurity('admin-key')
-@ApiHeader({ name: 'x-admin-key', required: true, description: 'Admin API key' })
+@ApiHeader({
+  name: 'x-admin-key',
+  required: true,
+  description: 'Admin API key',
+})
 @UsePipes(
   new ValidationPipe({
     whitelist: true,
@@ -72,7 +76,8 @@ export class AdminInvoicesController {
 
   @Post(':id/sync-status')
   @ApiOperation({
-    summary: 'Poll the invoice tenant ASP for document status and update the hub',
+    summary:
+      'Poll the invoice tenant ASP for document status and update the hub',
   })
   syncStatus(@Param('id', ParseIntPipe) id: number) {
     return this.invoiceProcessingService.syncAspStatus(id);

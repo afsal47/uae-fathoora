@@ -44,7 +44,9 @@ export function normalizeVatCategory(raw: string | undefined | null): string {
   return (raw ?? '').toUpperCase().trim();
 }
 
-export function resolveVatCategory(raw: string | undefined | null): VatCategory | undefined {
+export function resolveVatCategory(
+  raw: string | undefined | null,
+): VatCategory | undefined {
   const key = normalizeVatCategory(raw);
   return VAT_CATEGORY_ALIASES[key];
 }
@@ -80,9 +82,9 @@ export function validateInvoicePayload(dto: CreateInvoiceDto): void {
     }
   }
 
-  const isCreditNote = (CREDIT_NOTE_DOCUMENT_TYPES as readonly string[]).includes(
-    dto.documentType,
-  );
+  const isCreditNote = (
+    CREDIT_NOTE_DOCUMENT_TYPES as readonly string[]
+  ).includes(dto.documentType);
   if (isCreditNote) {
     const reason =
       dto.creditNoteReasonCode?.trim() || dto.reasonCode?.trim() || '';

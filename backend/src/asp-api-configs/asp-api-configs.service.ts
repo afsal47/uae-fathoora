@@ -64,7 +64,8 @@ export class AspApiConfigsService {
 
     const data = {
       baseUrl: dto.baseUrl !== undefined ? dto.baseUrl : existing?.baseUrl,
-      loginPath: dto.loginPath !== undefined ? dto.loginPath : existing?.loginPath,
+      loginPath:
+        dto.loginPath !== undefined ? dto.loginPath : existing?.loginPath,
       invoiceSubmitPath:
         dto.invoiceSubmitPath !== undefined
           ? dto.invoiceSubmitPath
@@ -79,9 +80,12 @@ export class AspApiConfigsService {
         dto.authConfigJson !== undefined
           ? dto.authConfigJson
           : (existing?.authConfigJson ?? null),
-      contentType: dto.contentType ?? existing?.contentType ?? 'application/json',
+      contentType:
+        dto.contentType ?? existing?.contentType ?? 'application/json',
       statusContentType:
-        dto.statusContentType ?? existing?.statusContentType ?? 'application/json',
+        dto.statusContentType ??
+        existing?.statusContentType ??
+        'application/json',
       timeoutMs: dto.timeoutMs ?? existing?.timeoutMs ?? 30_000,
       retryMaxAttempts: dto.retryMaxAttempts ?? existing?.retryMaxAttempts ?? 0,
       retryBackoffMs: dto.retryBackoffMs ?? existing?.retryBackoffMs ?? 1000,
@@ -167,7 +171,9 @@ export class AspApiConfigsService {
         apiConfigId: saved.id,
         action: existing ? 'API_CONFIG_UPDATED' : 'API_CONFIG_CREATED',
         actor,
-        beforeJson: existing ? JSON.stringify(this.publicConfig(existing)) : null,
+        beforeJson: existing
+          ? JSON.stringify(this.publicConfig(existing))
+          : null,
         afterJson: JSON.stringify({
           ...this.publicConfig(saved),
           activeVersionId,
@@ -278,7 +284,7 @@ export class AspApiConfigsService {
       responseMappingJson,
       configVersion,
       isActive,
-    } = row as Record<string, unknown>;
+    } = row;
     return {
       id,
       aspProviderId,
@@ -307,7 +313,9 @@ export class AspApiConfigsService {
   }
 
   private async ensureProvider(id: string) {
-    const provider = await this.prisma.aspProvider.findUnique({ where: { id } });
+    const provider = await this.prisma.aspProvider.findUnique({
+      where: { id },
+    });
     if (!provider) {
       throw new NotFoundException(`ASP provider ${id} was not found.`);
     }

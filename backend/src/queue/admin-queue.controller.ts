@@ -23,7 +23,11 @@ import { QueueService } from './queue.service';
 @Controller('admin/queue')
 @UseGuards(AdminAuthGuard)
 @ApiSecurity('admin-key')
-@ApiHeader({ name: 'x-admin-key', required: true, description: 'Admin API key' })
+@ApiHeader({
+  name: 'x-admin-key',
+  required: true,
+  description: 'Admin API key',
+})
 export class AdminQueueController {
   constructor(
     private readonly queueService: QueueService,

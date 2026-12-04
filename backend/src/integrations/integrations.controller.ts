@@ -17,12 +17,19 @@ import { IntegrationsService } from './integrations.service';
 @Controller('tenants/:tenantId/integrations')
 @UseGuards(AdminAuthGuard)
 @ApiSecurity('admin-key')
-@ApiHeader({ name: 'x-admin-key', required: true, description: 'Admin API key' })
+@ApiHeader({
+  name: 'x-admin-key',
+  required: true,
+  description: 'Admin API key',
+})
 export class IntegrationsController {
   constructor(private readonly integrationsService: IntegrationsService) {}
 
   @Post()
-  @ApiOperation({ summary: 'Create integration for a tenant (auto-generates API key + secret)' })
+  @ApiOperation({
+    summary:
+      'Create integration for a tenant (auto-generates API key + secret)',
+  })
   create(
     @Param('tenantId') tenantId: string,
     @Body() dto: CreateIntegrationDto,

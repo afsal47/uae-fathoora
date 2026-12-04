@@ -163,9 +163,7 @@ export class EvatraAspService {
       hubInvoiceId,
     );
     const id =
-      documentId?.trim() ||
-      this.readAspInvoiceId(invoice.aspResponse) ||
-      '';
+      documentId?.trim() || this.readAspInvoiceId(invoice.aspResponse) || '';
     if (!id) {
       throw new BadRequestException(
         `documentId is required (or store ASP documentId on invoice ${hubInvoiceId} via status sync).`,

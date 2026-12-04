@@ -70,8 +70,7 @@ export function extractStoredSubmissionXml(
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     const submission = parsed?.lastSubmission as
-      | { payload?: unknown }
-      | undefined;
+      { payload?: unknown } | undefined;
     const payload = submission?.payload;
 
     if (payload && typeof payload === 'object' && payload !== null) {

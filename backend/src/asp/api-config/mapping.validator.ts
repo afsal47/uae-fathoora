@@ -43,7 +43,10 @@ function assertCompatibleFromOp(
   }
 }
 
-function parseJsonObject(raw: string | null | undefined, label: string): unknown {
+function parseJsonObject(
+  raw: string | null | undefined,
+  label: string,
+): unknown {
   if (raw == null || !String(raw).trim()) return null;
   const text = String(raw).trim();
   assertNoExecutable(text, label);
@@ -82,7 +85,8 @@ function validateHeaderMappings(
       throw new BadRequestException(`${label}[${index}].name is invalid.`);
     }
     if (row.from != null) parseSafePath(String(row.from));
-    if (row.value != null) assertNoExecutable(String(row.value), `${label}[${index}].value`);
+    if (row.value != null)
+      assertNoExecutable(String(row.value), `${label}[${index}].value`);
     const from = row.from != null ? String(row.from) : undefined;
     const op = asOp(row.op, row.from ? 'copy' : 'static');
     assertCompatibleFromOp(from, op, `${label}[${index}]`);
@@ -113,15 +117,13 @@ function validateQueryMappings(
       throw new BadRequestException(`${label}[${index}].name is invalid.`);
     }
     if (row.from != null) parseSafePath(String(row.from));
-    if (row.value != null) assertNoExecutable(String(row.value), `${label}[${index}].value`);
+    if (row.value != null)
+      assertNoExecutable(String(row.value), `${label}[${index}].value`);
     if (row.template != null) {
       assertNoExecutable(String(row.template), `${label}[${index}].template`);
     }
     const from = row.from != null ? String(row.from) : undefined;
-    const op = asOp(
-      row.op,
-      row.from || row.template ? 'copy' : 'static',
-    );
+    const op = asOp(row.op, row.from || row.template ? 'copy' : 'static');
     assertCompatibleFromOp(from, op, `${label}[${index}]`);
     return {
       name,
@@ -195,7 +197,7 @@ function validateRequestMapping(
       })
     : [];
   return {
-    format: format as 'json' | 'xml-wrap',
+    format: format,
     required,
     body: validateBodyMappings(obj.body, `${label}.body`),
     query: validateQueryMappings(obj.query, `${label}.query`),
@@ -212,11 +214,15 @@ function validateResponseMapping(raw: unknown): ResponseMappingConfig {
     const value = obj[key];
     if (value == null) return undefined;
     if (typeof value !== 'object' || Array.isArray(value)) {
-      throw new BadRequestException(`responseMapping.${key} must be an object.`);
+      throw new BadRequestException(
+        `responseMapping.${key} must be an object.`,
+      );
     }
     const paths = (value as { paths?: unknown }).paths;
     if (!Array.isArray(paths) || paths.length === 0) {
-      throw new BadRequestException(`responseMapping.${key}.paths must be a non-empty array.`);
+      throw new BadRequestException(
+        `responseMapping.${key}.paths must be a non-empty array.`,
+      );
     }
     for (const p of paths) parseSafePath(String(p));
     return { paths: paths.map((p) => String(p)) };
@@ -225,7 +231,9 @@ function validateResponseMapping(raw: unknown): ResponseMappingConfig {
   let status: ResponseMappingConfig['status'];
   if (obj.status != null) {
     if (typeof obj.status !== 'object' || Array.isArray(obj.status)) {
-      throw new BadRequestException('responseMapping.status must be an object.');
+      throw new BadRequestException(
+        'responseMapping.status must be an object.',
+      );
     }
     const s = obj.status as Record<string, unknown>;
     if (s.path != null) parseSafePath(String(s.path));
@@ -249,7 +257,9 @@ function validateResponseMapping(raw: unknown): ResponseMappingConfig {
   }
 
   const acceptedHttpStatuses = Array.isArray(obj.acceptedHttpStatuses)
-    ? obj.acceptedHttpStatuses.map((n) => Number(n)).filter((n) => Number.isFinite(n))
+    ? obj.acceptedHttpStatuses
+        .map((n) => Number(n))
+        .filter((n) => Number.isFinite(n))
     : undefined;
 
   return {
@@ -273,11 +283,16 @@ function validateAuthConfig(raw: unknown): AuthConfig {
   const text = JSON.stringify(obj);
   assertNoExecutable(text, 'authConfig');
   if (obj.staticHeaders != null) {
-    if (typeof obj.staticHeaders !== 'object' || Array.isArray(obj.staticHeaders)) {
-      throw new BadRequestException('authConfig.staticHeaders must be an object.');
+    if (
+      typeof obj.staticHeaders !== 'object' ||
+      Array.isArray(obj.staticHeaders)
+    ) {
+      throw new BadRequestException(
+        'authConfig.staticHeaders must be an object.',
+      );
     }
   }
-  return obj as AuthConfig;
+  return obj;
 }
 
 export function parseAndValidateMappings(input: {
@@ -295,15 +310,27 @@ export function parseAndValidateMappings(input: {
   statusRequestMappingJson?: string | null;
   responseMappingJson?: string | null;
 }): ParsedIntegrationMappings {
-  const authTypeRaw = String(input.authType ?? 'NONE').trim().toUpperCase();
-  if (!ALLOWED_AUTH_TYPES.includes(authTypeRaw as (typeof ALLOWED_AUTH_TYPES)[number])) {
+  const authTypeRaw = String(input.authType ?? 'NONE')
+    .trim()
+    .toUpperCase();
+  if (
+    !ALLOWED_AUTH_TYPES.includes(
+      authTypeRaw as (typeof ALLOWED_AUTH_TYPES)[number],
+    )
+  ) {
     throw new BadRequestException(
       `authType "${authTypeRaw}" is not supported. Allowed: ${ALLOWED_AUTH_TYPES.join(', ')}`,
     );
   }
 
-  const httpMethodRaw = String(input.httpMethod ?? 'POST').trim().toUpperCase();
-  if (!ALLOWED_HTTP_METHODS.includes(httpMethodRaw as (typeof ALLOWED_HTTP_METHODS)[number])) {
+  const httpMethodRaw = String(input.httpMethod ?? 'POST')
+    .trim()
+    .toUpperCase();
+  if (
+    !ALLOWED_HTTP_METHODS.includes(
+      httpMethodRaw as (typeof ALLOWED_HTTP_METHODS)[number],
+    )
+  ) {
     throw new BadRequestException(
       `httpMethod "${httpMethodRaw}" is not supported. Allowed: ${ALLOWED_HTTP_METHODS.join(', ')}`,
     );
@@ -323,7 +350,10 @@ export function parseAndValidateMappings(input: {
     );
   }
 
-  const retryMaxAttempts = Math.max(0, Math.min(5, Number(input.retryMaxAttempts ?? 0) || 0));
+  const retryMaxAttempts = Math.max(
+    0,
+    Math.min(5, Number(input.retryMaxAttempts ?? 0) || 0),
+  );
   const retryBackoffMs = Math.max(
     0,
     Math.min(60_000, Number(input.retryBackoffMs ?? 1000) || 1000),
@@ -331,9 +361,13 @@ export function parseAndValidateMappings(input: {
 
   return {
     authType: authTypeRaw as ParsedIntegrationMappings['authType'],
-    authConfig: validateAuthConfig(parseJsonObject(input.authConfigJson, 'authConfigJson')),
+    authConfig: validateAuthConfig(
+      parseJsonObject(input.authConfigJson, 'authConfigJson'),
+    ),
     httpMethod: httpMethodRaw as ParsedIntegrationMappings['httpMethod'],
-    contentType: String(input.contentType ?? 'application/json').trim() || 'application/json',
+    contentType:
+      String(input.contentType ?? 'application/json').trim() ||
+      'application/json',
     statusHttpMethod:
       statusHttpMethodRaw as ParsedIntegrationMappings['statusHttpMethod'],
     statusContentType:
@@ -346,8 +380,10 @@ export function parseAndValidateMappings(input: {
       'headerMappings',
     ),
     statusHeaderMappings: validateHeaderMappings(
-      parseJsonObject(input.statusHeaderMappingsJson, 'statusHeaderMappingsJson') ??
-        [],
+      parseJsonObject(
+        input.statusHeaderMappingsJson,
+        'statusHeaderMappingsJson',
+      ) ?? [],
       'statusHeaderMappings',
     ),
     requestMapping: validateRequestMapping(
@@ -355,7 +391,10 @@ export function parseAndValidateMappings(input: {
       'requestMapping',
     ),
     statusRequestMapping: validateRequestMapping(
-      parseJsonObject(input.statusRequestMappingJson, 'statusRequestMappingJson'),
+      parseJsonObject(
+        input.statusRequestMappingJson,
+        'statusRequestMappingJson',
+      ),
       'statusRequestMapping',
     ),
     responseMapping: validateResponseMapping(

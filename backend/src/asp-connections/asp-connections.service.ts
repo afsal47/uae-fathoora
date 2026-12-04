@@ -40,7 +40,9 @@ export class AspConnectionsService {
       where: { id: dto.aspProviderId },
     });
     if (!provider) {
-      throw new NotFoundException(`ASP provider ${dto.aspProviderId} was not found.`);
+      throw new NotFoundException(
+        `ASP provider ${dto.aspProviderId} was not found.`,
+      );
     }
 
     await this.ensureOneConnectionPerEnvironment(
@@ -50,7 +52,9 @@ export class AspConnectionsService {
 
     const status = dto.status ?? 'INACTIVE';
     if (status === 'ACTIVE') {
-      if (!this.providerResolver.isRegistered(provider.code, provider.adapterMode)) {
+      if (
+        !this.providerResolver.isRegistered(provider.code, provider.adapterMode)
+      ) {
         throw new BadRequestException(
           `Cannot activate connection: provider ${provider.code} has no registered backend adapter.`,
         );
@@ -241,7 +245,8 @@ export class AspConnectionsService {
       : [];
     const credentialsChanged = credentialUpdates.length > 0;
     const envOrStatusChanged =
-      nextEnvironment !== existing.environment || nextStatus !== existing.status;
+      nextEnvironment !== existing.environment ||
+      nextStatus !== existing.status;
     const shouldBumpVersion = credentialsChanged || envOrStatusChanged;
 
     const beforeKeys = existing.credentials.map((c) => c.key);
@@ -390,7 +395,9 @@ export class AspConnectionsService {
       );
     }
 
-    const tenant = await this.prisma.tenant.findUnique({ where: { id: tenantId } });
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: tenantId },
+    });
     const runtime = await this.connectionResolver.toRuntimeWithApiConfig(
       connection,
       tenant,
@@ -465,7 +472,9 @@ export class AspConnectionsService {
   }
 
   private async ensureTenant(tenantId: string) {
-    const tenant = await this.prisma.tenant.findUnique({ where: { id: tenantId } });
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: tenantId },
+    });
     if (!tenant) {
       throw new NotFoundException(`Tenant ${tenantId} was not found.`);
     }

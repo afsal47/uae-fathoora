@@ -1,4 +1,9 @@
-import { PintAeInvoice, PintAeLine, PintAeParty, PintAeAllowanceCharge } from './pint-ae-payload.builder';
+import {
+  PintAeInvoice,
+  PintAeLine,
+  PintAeParty,
+  PintAeAllowanceCharge,
+} from './pint-ae-payload.builder';
 import {
   buildProfileExecutionId,
   getPeppolProfileIds,
@@ -95,12 +100,14 @@ function buildPartyXml(tag: string, party: PintAeParty): string {
   const ct = party.contact;
   const partyLegalEntityCompanyId = legalRegistrationId(party);
 
-  const contactXml = ct ? `
+  const contactXml = ct
+    ? `
       <cac:Contact>
         ${opt(ct.name, `<cbc:Name>${esc(ct.name)}</cbc:Name>`)}
         ${opt(ct.phone, `<cbc:Telephone>${esc(ct.phone)}</cbc:Telephone>`)}
         ${opt(ct.email, `<cbc:ElectronicMail>${esc(ct.email)}</cbc:ElectronicMail>`)}
-      </cac:Contact>` : '';
+      </cac:Contact>`
+    : '';
 
   const endpointXml = epId
     ? `<cbc:EndpointID${epScheme ? ` schemeID="${esc(epScheme)}"` : ''}>${esc(epId)}</cbc:EndpointID>`
@@ -109,9 +116,12 @@ function buildPartyXml(tag: string, party: PintAeParty): string {
   return `
     <cac:${tag}>
       ${endpointXml}
-      ${opt(party.trn, `<cac:PartyIdentification>
+      ${opt(
+        party.trn,
+        `<cac:PartyIdentification>
         <cbc:ID>${esc(party.trn)}</cbc:ID>
-      </cac:PartyIdentification>`)}
+      </cac:PartyIdentification>`,
+      )}
       <cac:PartyName>
         <cbc:Name>${esc(party.name)}</cbc:Name>
       </cac:PartyName>
@@ -126,12 +136,15 @@ function buildPartyXml(tag: string, party: PintAeParty): string {
           <cbc:IdentificationCode>${countryCode(party.address.countryCode)}</cbc:IdentificationCode>
         </cac:Country>
       </cac:PostalAddress>
-      ${opt(party.trn, `<cac:PartyTaxScheme>
+      ${opt(
+        party.trn,
+        `<cac:PartyTaxScheme>
         <cbc:CompanyID>${esc(party.trn)}</cbc:CompanyID>
         <cac:TaxScheme>
           <cbc:ID>VAT</cbc:ID>
         </cac:TaxScheme>
-      </cac:PartyTaxScheme>`)}
+      </cac:PartyTaxScheme>`,
+      )}
       <cac:PartyLegalEntity>
         <cbc:RegistrationName>${esc(party.name)}</cbc:RegistrationName>
         ${partyLegalEntityCompanyId}
@@ -153,11 +166,15 @@ function buildAllowanceChargesXml(
     ${opt(ac.reasonCode, `<cbc:AllowanceChargeReasonCode>${esc(ac.reasonCode)}</cbc:AllowanceChargeReasonCode>`)}
     ${opt(ac.reason, `<cbc:AllowanceChargeReason>${esc(ac.reason)}</cbc:AllowanceChargeReason>`)}
     <cbc:Amount currencyID="${currencyCode}">${amt(ac.amount)}</cbc:Amount>
-    ${ac.vatCategory ? `<cac:TaxCategory>
+    ${
+      ac.vatCategory
+        ? `<cac:TaxCategory>
       <cbc:ID>${vatCat(ac.vatCategory)}</cbc:ID>
       ${ac.vatRate !== undefined ? `<cbc:Percent>${amt(ac.vatRate)}</cbc:Percent>` : ''}
       <cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme>
-    </cac:TaxCategory>` : ''}
+    </cac:TaxCategory>`
+        : ''
+    }
   </cac:AllowanceCharge>`,
     )
     .join('');
@@ -172,11 +189,15 @@ function buildPaymentMeansXml(invoice: PintAeInvoice): string {
     <cbc:PaymentMeansCode${codeName}>${esc(pm.code)}</cbc:PaymentMeansCode>
     ${opt(pm.note, `<cbc:InstructionNote>${esc(pm.note)}</cbc:InstructionNote>`)}
     ${pm.cardNumber ? `<cac:CardAccount><cbc:PrimaryAccountNumberID>${esc(pm.cardNumber)}</cbc:PrimaryAccountNumberID><cbc:NetworkID>NA</cbc:NetworkID></cac:CardAccount>` : ''}
-    ${pm.accountNumber ? `<cac:PayeeFinancialAccount>
+    ${
+      pm.accountNumber
+        ? `<cac:PayeeFinancialAccount>
       <cbc:ID>${esc(pm.accountNumber)}</cbc:ID>
       ${opt(pm.bankName, `<cbc:Name>${esc(pm.bankName)}</cbc:Name>`)}
       ${pm.bic ? `<cac:FinancialInstitutionBranch><cbc:ID>${esc(pm.bic)}</cbc:ID></cac:FinancialInstitutionBranch>` : ''}
-    </cac:PayeeFinancialAccount>` : ''}
+    </cac:PayeeFinancialAccount>`
+        : ''
+    }
   </cac:PaymentMeans>`;
 }
 
@@ -186,14 +207,18 @@ function buildDeliveryXml(invoice: PintAeInvoice): string {
   return `
   <cac:Delivery>
     ${opt(d.actualDeliveryDate, `<cbc:ActualDeliveryDate>${esc(d.actualDeliveryDate)}</cbc:ActualDeliveryDate>`)}
-    ${d.address ? `<cac:DeliveryLocation>
+    ${
+      d.address
+        ? `<cac:DeliveryLocation>
       <cac:Address>
         ${opt(d.address.line1, `<cbc:StreetName>${esc(d.address.line1)}</cbc:StreetName>`)}
         ${opt(d.address.city, `<cbc:CityName>${esc(d.address.city)}</cbc:CityName>`)}
         ${opt(d.address.postalCode, `<cbc:PostalZone>${esc(d.address.postalCode)}</cbc:PostalZone>`)}
         ${d.address.countryCode ? `<cac:Country><cbc:IdentificationCode>${countryCode(d.address.countryCode)}</cbc:IdentificationCode></cac:Country>` : ''}
       </cac:Address>
-    </cac:DeliveryLocation>` : ''}
+    </cac:DeliveryLocation>`
+        : ''
+    }
     ${d.partyName ? `<cac:DeliveryParty><cac:PartyName><cbc:Name>${esc(d.partyName)}</cbc:Name></cac:PartyName></cac:DeliveryParty>` : ''}
   </cac:Delivery>`;
 }
@@ -243,7 +268,10 @@ function aedLineAmounts(
   return { net: undefined, vat: vat };
 }
 
-function aedInvoiceAmounts(invoice: PintAeInvoice): { net?: number; vat?: number } {
+function aedInvoiceAmounts(invoice: PintAeInvoice): {
+  net?: number;
+  vat?: number;
+} {
   const line = invoice.lines[0];
   if (!line) return {};
   return aedLineAmounts(invoice, line);
@@ -292,14 +320,21 @@ function buildTaxTotalXml(invoice: PintAeInvoice): string {
   </cac:TaxTotal>`;
 }
 
-function buildInvoiceLinesXml(invoice: PintAeInvoice, isCreditNote: boolean): string {
+function buildInvoiceLinesXml(
+  invoice: PintAeInvoice,
+  isCreditNote: boolean,
+): string {
   const lineTag = isCreditNote ? 'CreditNoteLine' : 'InvoiceLine';
   const qtyTag = isCreditNote ? 'CreditedQuantity' : 'InvoicedQuantity';
 
   return invoice.lines
     .map((line) => {
       const lineAllowances = buildAllowanceChargesXml(
-        line.allowanceCharges?.map((ac) => ({ ...ac, vatCategory: undefined, vatRate: undefined })),
+        line.allowanceCharges?.map((ac) => ({
+          ...ac,
+          vatCategory: undefined,
+          vatRate: undefined,
+        })),
         invoice.currencyCode,
       );
 
@@ -317,9 +352,13 @@ function buildInvoiceLinesXml(invoice: PintAeInvoice, isCreditNote: boolean): st
           : `
     <cac:ItemPriceExtension>
       <cbc:Amount currencyID="AED">${amt(aed.net)}</cbc:Amount>
-      ${aed.vat === undefined ? '' : `<cac:TaxTotal>
+      ${
+        aed.vat === undefined
+          ? ''
+          : `<cac:TaxTotal>
         <cbc:TaxAmount currencyID="AED">${amt(aed.vat)}</cbc:TaxAmount>
-      </cac:TaxTotal>`}
+      </cac:TaxTotal>`
+      }
     </cac:ItemPriceExtension>`;
 
       const commodityClassification =
@@ -373,7 +412,9 @@ function buildInvoiceLinesXml(invoice: PintAeInvoice, isCreditNote: boolean): st
     .join('');
 }
 
-function buildTransactionFlagsXml(flags: PintAeInvoice['transactionFlags']): string {
+function buildTransactionFlagsXml(
+  flags: PintAeInvoice['transactionFlags'],
+): string {
   if (!flags) return '';
   const notes: string[] = [];
   if (flags.freeTradeZone) notes.push('FREE_TRADE_ZONE');
@@ -438,9 +479,7 @@ function isVolumeDiscountCreditNote(reasonCode?: string): boolean {
   return reasonCode?.trim().toUpperCase() === 'VD';
 }
 
-function buildPrecedingInvoiceRefXml(
-  invoice: PintAeInvoice,
-): string {
+function buildPrecedingInvoiceRefXml(invoice: PintAeInvoice): string {
   // ibr-055-ae: for reason VD, BillingReference must be absent.
   if (isVolumeDiscountCreditNote(invoice.creditNoteReasonCode)) {
     return '';
@@ -462,7 +501,9 @@ export function buildPintAeXml(invoice: PintAeInvoice): string {
   const isCreditNote = isCreditNoteDocument(invoice.documentType);
   const rootElement = isCreditNote ? 'CreditNote' : 'Invoice';
   const typeCodeTag = isCreditNote ? 'CreditNoteTypeCode' : 'InvoiceTypeCode';
-  const { customizationId, profileId } = getPeppolProfileIds(invoice.documentType);
+  const { customizationId, profileId } = getPeppolProfileIds(
+    invoice.documentType,
+  );
   const profileExecutionId = buildProfileExecutionId(
     invoice.transactionFlags,
     invoice.profileExecutionId,

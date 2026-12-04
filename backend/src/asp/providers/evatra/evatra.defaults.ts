@@ -33,7 +33,7 @@ export function resolveEvatraBaseUrl(
       ? config.get<string>('EVATRA_SANDBOX_BASE_URL')
       : config.get<string>('EVATRA_PRODUCTION_BASE_URL');
   const shared = config.get<string>('EVATRA_BASE_URL');
-  return (specific?.trim() || shared?.trim() || '');
+  return specific?.trim() || shared?.trim() || '';
 }
 
 export function buildEvatraSetupProfile(

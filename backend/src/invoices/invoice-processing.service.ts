@@ -1,5 +1,4 @@
 import {
-  BadGatewayException,
   BadRequestException,
   ConflictException,
   Injectable,
@@ -138,10 +137,11 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
         data: {
           invoiceId: job.data.invoiceId,
           type: EVENT_TYPE.QUEUE_DEAD_LETTERED,
-          message: `Permanently failed after ${job.attemptsMade} attempts: ${error.message}`.slice(
-            0,
-            1000,
-          ),
+          message:
+            `Permanently failed after ${job.attemptsMade} attempts: ${error.message}`.slice(
+              0,
+              1000,
+            ),
           payload: JSON.stringify({
             jobId: job.id ?? null,
             attemptsMade: job.attemptsMade,
@@ -185,9 +185,7 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    if (
-      !ASP_SUBMITTABLE_STATUSES.includes(invoice.status as InvoiceStatus)
-    ) {
+    if (!ASP_SUBMITTABLE_STATUSES.includes(invoice.status as InvoiceStatus)) {
       // Duplicate queue jobs / concurrent workers: never submit when outcome is unknown
       // or another worker already claimed SUBMITTING / terminal states.
       return invoice;
@@ -272,7 +270,9 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
 
       if (!passthroughDto?.documentUuid) {
         const documentUuid = resolveDocumentUuid(passthroughDto?.documentUuid);
-        aspPayload = mergeFieldsIntoAspPassthrough(aspPayload, { documentUuid });
+        aspPayload = mergeFieldsIntoAspPassthrough(aspPayload, {
+          documentUuid,
+        });
         passthroughDto = {
           ...(passthroughDto ?? {}),
           documentUuid,
@@ -286,7 +286,10 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
         runtime,
         createInvoiceDto: passthroughDto,
       });
-      const statusData = this.buildStatusUpdate(result.status, result.rejectionReason);
+      const statusData = this.buildStatusUpdate(
+        result.status,
+        result.rejectionReason,
+      );
       const normalized = result.normalized;
 
       const configPin = runtime.integrationConfig
@@ -296,7 +299,9 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
               runtime.integrationConfig.apiConfigVersionId ??
               invoice.aspApiConfigVersionId,
             aspConfigVersion: runtime.integrationConfig.configVersion,
-            aspConfigSnapshot: JSON.stringify(runtime.integrationConfig.snapshot),
+            aspConfigSnapshot: JSON.stringify(
+              runtime.integrationConfig.snapshot,
+            ),
           }
         : {};
 
@@ -305,9 +310,7 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
         result.payload,
       );
       const xml =
-        typeof result.payload?.xml === 'string'
-          ? result.payload.xml
-          : null;
+        typeof result.payload?.xml === 'string' ? result.payload.xml : null;
 
       const updated = await this.prisma.invoice.update({
         where: { id: invoice.id },
@@ -391,8 +394,7 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
           ambiguous: true,
           documentUuid: documentUuid || null,
           aspLookupSupportedBy: 'trackingId',
-          note:
-            'EVATRA document-status requires trackingId. Without it, Hub cannot confirm ASP acceptance; automatic resubmit is blocked.',
+          note: 'EVATRA document-status requires trackingId. Without it, Hub cannot confirm ASP acceptance; automatic resubmit is blocked.',
         });
 
         const updated = await this.prisma.invoice.update({
@@ -507,7 +509,9 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('trackingId is required.');
     }
     if (trackingId.length > 100) {
-      throw new BadRequestException('trackingId must be at most 100 characters.');
+      throw new BadRequestException(
+        'trackingId must be at most 100 characters.',
+      );
     }
 
     const invoice = await this.prisma.invoice.findUnique({
@@ -878,7 +882,10 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
         return invoice;
       }
 
-      const statusData = this.buildStatusUpdate(result.status, result.rejectionReason);
+      const statusData = this.buildStatusUpdate(
+        result.status,
+        result.rejectionReason,
+      );
       const normalized = result.normalized;
 
       const updated = await this.prisma.invoice.update({
@@ -921,7 +928,9 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
       return updated;
     } catch (error) {
       const message =
-        error instanceof Error ? error.message : 'Unknown ASP status sync failure.';
+        error instanceof Error
+          ? error.message
+          : 'Unknown ASP status sync failure.';
       const aspResponse =
         error instanceof AspSubmissionError && error.responseBody
           ? JSON.stringify(error.responseBody)
@@ -977,9 +986,10 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
   }> {
     let legalEntityId = invoice.legalEntityId ?? '';
     if (!legalEntityId) {
-      legalEntityId = await this.aspConnectionResolver.resolveDefaultLegalEntityId(
-        invoice.tenantId,
-      );
+      legalEntityId =
+        await this.aspConnectionResolver.resolveDefaultLegalEntityId(
+          invoice.tenantId,
+        );
     }
 
     const apiConfigVersionId =
@@ -1092,7 +1102,9 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private resolveTrackingId(invoice: Pick<Invoice, 'aspMessageId' | 'aspReferenceId'>) {
+  private resolveTrackingId(
+    invoice: Pick<Invoice, 'aspMessageId' | 'aspReferenceId'>,
+  ) {
     return invoice.aspMessageId?.trim() || invoice.aspReferenceId?.trim() || '';
   }
 
@@ -1166,7 +1178,10 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
     await this.worker?.close();
   }
 
-  private buildStatusUpdate(status: InvoiceStatus, rejectionReason?: string | null) {
+  private buildStatusUpdate(
+    status: InvoiceStatus,
+    rejectionReason?: string | null,
+  ) {
     const now = new Date();
     const update: {
       submittedAt?: Date;

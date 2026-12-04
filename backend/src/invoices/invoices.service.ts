@@ -3,7 +3,13 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Integration, Invoice, InvoiceLine, Prisma, Tenant } from '@prisma/client';
+import {
+  Integration,
+  Invoice,
+  InvoiceLine,
+  Prisma,
+  Tenant,
+} from '@prisma/client';
 import { AspConnectionResolverService } from '../asp/asp-connection-resolver.service';
 import { SubmissionPinService } from '../asp/config-versioning/submission-pin.service';
 import {
@@ -95,8 +101,7 @@ export class InvoicesService {
 
     const computedLines = createInvoiceDto.lines.map((line, index) => {
       const cat = line.vatCategory.toUpperCase();
-      const vatRate =
-        cat === 'AE' && line.vatRate === 0 ? 5 : line.vatRate;
+      const vatRate = cat === 'AE' && line.vatRate === 0 ? 5 : line.vatRate;
       // Source systems send tax-inclusive unit prices.
       const grossAmount = this.round(line.quantity * line.unitPrice);
       let netAmount: number;
@@ -217,7 +222,10 @@ export class InvoicesService {
         sellerState: createInvoiceDto.seller.address?.state,
         sellerPostalCode: createInvoiceDto.seller.address?.postalCode,
         ...(createInvoiceDto.seller.address?.countryCode?.trim()
-          ? { sellerCountryCode: createInvoiceDto.seller.address.countryCode.trim() }
+          ? {
+              sellerCountryCode:
+                createInvoiceDto.seller.address.countryCode.trim(),
+            }
           : {}),
         buyerName: createInvoiceDto.buyer.name,
         buyerTrn: createInvoiceDto.buyer.trn,
@@ -227,7 +235,10 @@ export class InvoicesService {
         buyerState: createInvoiceDto.buyer.address?.state,
         buyerPostalCode: createInvoiceDto.buyer.address?.postalCode,
         ...(createInvoiceDto.buyer.address?.countryCode?.trim()
-          ? { buyerCountryCode: createInvoiceDto.buyer.address.countryCode.trim() }
+          ? {
+              buyerCountryCode:
+                createInvoiceDto.buyer.address.countryCode.trim(),
+            }
           : {}),
         subtotalAmount: new Prisma.Decimal(subtotalAmount),
         taxAmount: new Prisma.Decimal(taxAmount),
@@ -356,7 +367,10 @@ export class InvoicesService {
     return invoice;
   }
 
-  async findAllForIntegration(integrationId: string, sourceDocumentId?: string) {
+  async findAllForIntegration(
+    integrationId: string,
+    sourceDocumentId?: string,
+  ) {
     const invoices = await this.prisma.invoice.findMany({
       where: {
         integrationId,
@@ -392,7 +406,10 @@ export class InvoicesService {
     return this.loadXml(id);
   }
 
-  async getXmlForIntegration(integrationId: string, id: number): Promise<string> {
+  async getXmlForIntegration(
+    integrationId: string,
+    id: number,
+  ): Promise<string> {
     return this.loadXml(id, integrationId);
   }
 
@@ -561,7 +578,9 @@ export class InvoicesService {
    * Expose source-system pass-through as a structured object for API/UI consumers.
    * Omits raw aspPayload (can include large ASP submission XML).
    */
-  private withSourcePayload<T extends { aspPayload?: string | null }>(invoice: T) {
+  private withSourcePayload<T extends { aspPayload?: string | null }>(
+    invoice: T,
+  ) {
     const { aspPayload, ...rest } = invoice;
     return {
       ...rest,
@@ -687,7 +706,9 @@ export class InvoicesService {
     };
   }
 
-  private extractPassthroughFields(dto: CreateInvoiceDto): Record<string, unknown> {
+  private extractPassthroughFields(
+    dto: CreateInvoiceDto,
+  ): Record<string, unknown> {
     const known: Record<string, unknown> = {
       taxPointDate: dto.taxPointDate,
       dueDate: dto.dueDate,
@@ -742,7 +763,9 @@ export class InvoicesService {
     };
   }
 
-  private partyPassthrough(party: CreateInvoiceDto['seller']): Record<string, unknown> {
+  private partyPassthrough(
+    party: CreateInvoiceDto['seller'],
+  ): Record<string, unknown> {
     const addressExtras = extraFields(party.address, [
       'line1',
       'line2',
@@ -768,11 +791,15 @@ export class InvoicesService {
         'legalRegistration',
         'contact',
       ]),
-      ...(Object.keys(addressExtras).length > 0 ? { address: addressExtras } : {}),
+      ...(Object.keys(addressExtras).length > 0
+        ? { address: addressExtras }
+        : {}),
     };
   }
 
-  private linePassthrough(line: CreateInvoiceDto['lines'][number]): Record<string, unknown> {
+  private linePassthrough(
+    line: CreateInvoiceDto['lines'][number],
+  ): Record<string, unknown> {
     const known = {
       unitCode: line.unitCode,
       itemDescription: line.itemDescription,

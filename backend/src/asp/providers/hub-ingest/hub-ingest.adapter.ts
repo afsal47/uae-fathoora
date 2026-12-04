@@ -36,13 +36,18 @@ import { buildHubIngestSetupProfile } from './hub-ingest.defaults';
 export class HubIngestAdapter implements AspProviderAdapter {
   readonly provider = 'HUB_INGEST';
   private readonly logger = new Logger(HubIngestAdapter.name);
-  private readonly statuses = new Map<string, AspDocumentStatusResult['status']>();
+  private readonly statuses = new Map<
+    string,
+    AspDocumentStatusResult['status']
+  >();
 
   getSetupProfile(): AspAdapterSetupProfile {
     return buildHubIngestSetupProfile();
   }
 
-  async submitInvoice(context: AspSubmissionContext): Promise<AspSubmissionResult> {
+  async submitInvoice(
+    context: AspSubmissionContext,
+  ): Promise<AspSubmissionResult> {
     if (process.env.HUB_INGEST_ENABLED !== 'true') {
       throw new AspSubmissionError(
         'HUB_INGEST is a hub-local fixture. Set HUB_INGEST_ENABLED=true to accept source invoices in the hub only (no ASP), or point the connection at a real ASP.',

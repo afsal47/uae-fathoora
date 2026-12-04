@@ -1,5 +1,9 @@
 import { AspSubmissionError } from './asp.types';
-import { AspTransportError, isAbortLikeError, isNetworkLikeError } from './asp-transport.error';
+import {
+  AspTransportError,
+  isAbortLikeError,
+  isNetworkLikeError,
+} from './asp-transport.error';
 
 /** Classifies ASP submit failures for safe retry decisions. */
 export const SUBMISSION_OUTCOME = {
@@ -111,7 +115,8 @@ export function classifySubmissionFailure(
     return {
       outcome: SUBMISSION_OUTCOME.AMBIGUOUS_TIMEOUT,
       ambiguous: true,
-      message: error instanceof Error ? error.message : 'ASP request timed out.',
+      message:
+        error instanceof Error ? error.message : 'ASP request timed out.',
     };
   }
 
@@ -119,8 +124,7 @@ export function classifySubmissionFailure(
     return {
       outcome: SUBMISSION_OUTCOME.AMBIGUOUS_NETWORK,
       ambiguous: true,
-      message:
-        error instanceof Error ? error.message : 'ASP network failure.',
+      message: error instanceof Error ? error.message : 'ASP network failure.',
     };
   }
 
@@ -128,7 +132,9 @@ export function classifySubmissionFailure(
     outcome: SUBMISSION_OUTCOME.CONFIRMED_FAILURE,
     ambiguous: false,
     message:
-      error instanceof Error ? error.message : 'Unknown ASP submission failure.',
+      error instanceof Error
+        ? error.message
+        : 'Unknown ASP submission failure.',
   };
 }
 

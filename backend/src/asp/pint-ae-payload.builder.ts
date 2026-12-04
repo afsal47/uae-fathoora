@@ -203,8 +203,7 @@ export function normalizeLegalRegistration(
   if (!lr) return undefined;
 
   const type = lr.registrationType?.trim().toUpperCase() as
-    | LegalRegistrationInput['registrationType']
-    | undefined;
+    LegalRegistrationInput['registrationType'] | undefined;
   const number = lr.registrationNumber?.trim() || undefined;
 
   const resolved: LegalRegistrationInput = {
@@ -244,10 +243,17 @@ export function buildPintAePayload(context: PintBuildContext): PintAeInvoice {
   const { invoice } = context;
   const dto = context.createInvoiceDto;
 
-  const taxBreakdownMap = new Map<string, {
-    taxableAmount: number; taxAmount: number; rate: number; category: string;
-    exemptionReason?: string; exemptionReasonCode?: string;
-  }>();
+  const taxBreakdownMap = new Map<
+    string,
+    {
+      taxableAmount: number;
+      taxAmount: number;
+      rate: number;
+      category: string;
+      exemptionReason?: string;
+      exemptionReasonCode?: string;
+    }
+  >();
 
   const lines: PintAeLine[] = invoice.lines.map((line, idx) => {
     const key = `${line.vatCategory}_${Number(line.vatRate)}`;
@@ -294,7 +300,8 @@ export function buildPintAePayload(context: PintBuildContext): PintAeInvoice {
   });
 
   const buildParty = (
-    name: string, trn: string | null,
+    name: string,
+    trn: string | null,
     addr: Record<string, string | null>,
     dtoParty?: NonNullable<typeof dto>['seller'],
   ): PintAeParty => ({
@@ -327,20 +334,28 @@ export function buildPintAePayload(context: PintBuildContext): PintAeInvoice {
     accountingCost: dto?.accountingCost,
     contractReference: dto?.contractReference,
     seller: buildParty(
-      invoice.sellerName, invoice.sellerTrn,
+      invoice.sellerName,
+      invoice.sellerTrn,
       {
-        line1: invoice.sellerAddressLine1, line2: invoice.sellerAddressLine2,
-        city: invoice.sellerCity, state: invoice.sellerState,
-        postalCode: invoice.sellerPostalCode, countryCode: invoice.sellerCountryCode,
+        line1: invoice.sellerAddressLine1,
+        line2: invoice.sellerAddressLine2,
+        city: invoice.sellerCity,
+        state: invoice.sellerState,
+        postalCode: invoice.sellerPostalCode,
+        countryCode: invoice.sellerCountryCode,
       },
       dto?.seller,
     ),
     buyer: buildParty(
-      invoice.buyerName, invoice.buyerTrn,
+      invoice.buyerName,
+      invoice.buyerTrn,
       {
-        line1: invoice.buyerAddressLine1, line2: invoice.buyerAddressLine2,
-        city: invoice.buyerCity, state: invoice.buyerState,
-        postalCode: invoice.buyerPostalCode, countryCode: invoice.buyerCountryCode,
+        line1: invoice.buyerAddressLine1,
+        line2: invoice.buyerAddressLine2,
+        city: invoice.buyerCity,
+        state: invoice.buyerState,
+        postalCode: invoice.buyerPostalCode,
+        countryCode: invoice.buyerCountryCode,
       },
       dto?.buyer,
     ),
@@ -353,16 +368,20 @@ export function buildPintAePayload(context: PintBuildContext): PintAeInvoice {
     },
     paymentMeans: dto?.paymentMeans,
     paymentTerms: dto?.paymentTerms,
-    delivery: dto?.delivery ? {
-      actualDeliveryDate: dto.delivery.actualDeliveryDate,
-      address: dto.delivery.address ? {
-        line1: dto.delivery.address.line1,
-        city: dto.delivery.address.city,
-        postalCode: dto.delivery.address.postalCode,
-        countryCode: dto.delivery.address.countryCode,
-      } : undefined,
-      partyName: dto.delivery.partyName,
-    } : undefined,
+    delivery: dto?.delivery
+      ? {
+          actualDeliveryDate: dto.delivery.actualDeliveryDate,
+          address: dto.delivery.address
+            ? {
+                line1: dto.delivery.address.line1,
+                city: dto.delivery.address.city,
+                postalCode: dto.delivery.address.postalCode,
+                countryCode: dto.delivery.address.countryCode,
+              }
+            : undefined,
+          partyName: dto.delivery.partyName,
+        }
+      : undefined,
     invoicePeriod: dto?.invoicePeriod,
     precedingInvoiceRef: dto?.precedingInvoiceRef,
     creditNoteReasonCode: dto?.creditNoteReasonCode,

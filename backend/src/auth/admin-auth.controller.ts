@@ -48,7 +48,8 @@ export class AdminAuthController {
     summary: 'Exchange ADMIN_API_KEY for a short-lived HttpOnly session cookie',
   })
   @ApiOkResponse({
-    description: 'Session established; Set-Cookie includes eih_admin_session + eih_csrf',
+    description:
+      'Session established; Set-Cookie includes eih_admin_session + eih_csrf',
   })
   login(
     @Body() dto: AdminLoginDto,

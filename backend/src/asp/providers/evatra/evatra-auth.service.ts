@@ -98,11 +98,19 @@ export class EvatraAuthService {
     url: string,
   ): Promise<{ response: Response; body: Record<string, unknown> }> {
     let token = await this.getJwt(runtime, false);
-    let fetched = await this.getJson(url, { 'R-Auth': token.jwt }, runtime.timeoutMs);
+    let fetched = await this.getJson(
+      url,
+      { 'R-Auth': token.jwt },
+      runtime.timeoutMs,
+    );
     if (fetched.response.status === 401 && token.fromCache) {
       this.clear(runtime);
       token = await this.getJwt(runtime, true);
-      fetched = await this.getJson(url, { 'R-Auth': token.jwt }, runtime.timeoutMs);
+      fetched = await this.getJson(
+        url,
+        { 'R-Auth': token.jwt },
+        runtime.timeoutMs,
+      );
     }
     return fetched;
   }
@@ -113,11 +121,21 @@ export class EvatraAuthService {
     body: Record<string, unknown>,
   ): Promise<{ response: Response; body: Record<string, unknown> }> {
     let token = await this.getJwt(runtime, false);
-    let posted = await this.postJson(url, body, { 'R-Auth': token.jwt }, runtime.timeoutMs);
+    let posted = await this.postJson(
+      url,
+      body,
+      { 'R-Auth': token.jwt },
+      runtime.timeoutMs,
+    );
     if (posted.response.status === 401 && token.fromCache) {
       this.clear(runtime);
       token = await this.getJwt(runtime, true);
-      posted = await this.postJson(url, body, { 'R-Auth': token.jwt }, runtime.timeoutMs);
+      posted = await this.postJson(
+        url,
+        body,
+        { 'R-Auth': token.jwt },
+        runtime.timeoutMs,
+      );
     }
     return posted;
   }
@@ -127,11 +145,19 @@ export class EvatraAuthService {
     url: string,
   ): Promise<{ response: Response; body: Record<string, unknown> }> {
     let token = await this.getJwt(runtime, false);
-    let deleted = await this.deleteJson(url, { 'R-Auth': token.jwt }, runtime.timeoutMs);
+    let deleted = await this.deleteJson(
+      url,
+      { 'R-Auth': token.jwt },
+      runtime.timeoutMs,
+    );
     if (deleted.response.status === 401 && token.fromCache) {
       this.clear(runtime);
       token = await this.getJwt(runtime, true);
-      deleted = await this.deleteJson(url, { 'R-Auth': token.jwt }, runtime.timeoutMs);
+      deleted = await this.deleteJson(
+        url,
+        { 'R-Auth': token.jwt },
+        runtime.timeoutMs,
+      );
     }
     return deleted;
   }
@@ -239,7 +265,11 @@ export class EvatraAuthService {
 
   private describeBody(body: Record<string, unknown>): string {
     const raw = body.raw;
-    if (typeof raw === 'string' && raw.trim() && Object.keys(body).length === 1) {
+    if (
+      typeof raw === 'string' &&
+      raw.trim() &&
+      Object.keys(body).length === 1
+    ) {
       return raw.trim();
     }
     if (Object.keys(body).length === 0) {

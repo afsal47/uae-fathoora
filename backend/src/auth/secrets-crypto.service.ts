@@ -1,6 +1,11 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'crypto';
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  randomBytes,
+} from 'crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 
@@ -105,8 +110,11 @@ export class SecretsCryptoService implements OnModuleInit {
 
   private loadKey(): Buffer {
     const isProd =
-      (this.config.get<string>('NODE_ENV') ?? process.env.NODE_ENV ?? '')
-        .toLowerCase() === 'production';
+      (
+        this.config.get<string>('NODE_ENV') ??
+        process.env.NODE_ENV ??
+        ''
+      ).toLowerCase() === 'production';
 
     const master = this.config.get<string>('SECRETS_MASTER_KEY')?.trim();
     const filePath = join(process.cwd(), '.data', 'secrets.key');

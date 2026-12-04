@@ -17,7 +17,13 @@ export class AdminCompaniesService {
         integrations: {
           include: {
             legalEntity: {
-              select: { id: true, code: true, name: true, trn: true, isActive: true },
+              select: {
+                id: true,
+                code: true,
+                name: true,
+                trn: true,
+                isActive: true,
+              },
             },
           },
           orderBy: { createdAt: 'desc' },
