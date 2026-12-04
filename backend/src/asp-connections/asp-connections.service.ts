@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -41,6 +42,11 @@ export class AspConnectionsService {
     if (!provider) {
       throw new NotFoundException(`ASP provider ${dto.aspProviderId} was not found.`);
     }
+
+    await this.ensureOneConnectionPerEnvironment(
+      dto.legalEntityId,
+      dto.environment,
+    );
 
     const status = dto.status ?? 'INACTIVE';
     if (status === 'ACTIVE') {
@@ -200,6 +206,14 @@ export class AspConnectionsService {
     const nextEnvironment = dto.environment ?? existing.environment;
     const nextStatus = dto.status ?? existing.status;
     const actor = 'admin';
+
+    if (nextEnvironment !== existing.environment) {
+      await this.ensureOneConnectionPerEnvironment(
+        existing.legalEntityId,
+        nextEnvironment,
+        id,
+      );
+    }
 
     if (nextStatus === 'ACTIVE') {
       if (
@@ -406,6 +420,30 @@ export class AspConnectionsService {
       message: result.message,
       testedAt: new Date().toISOString(),
     };
+  }
+
+  /**
+   * Business rule: each legal entity may have at most one SANDBOX and one
+   * PRODUCTION connection (active or inactive).
+   */
+  private async ensureOneConnectionPerEnvironment(
+    legalEntityId: string,
+    environment: string,
+    exceptId?: string,
+  ) {
+    const existing = await this.prisma.aspConnection.findFirst({
+      where: {
+        legalEntityId,
+        environment,
+        ...(exceptId ? { NOT: { id: exceptId } } : {}),
+      },
+      select: { id: true },
+    });
+    if (existing) {
+      throw new ConflictException(
+        `This legal entity already has a ${environment} ASP connection. Only one SANDBOX and one PRODUCTION connection are allowed.`,
+      );
+    }
   }
 
   private async deactivateOtherActive(

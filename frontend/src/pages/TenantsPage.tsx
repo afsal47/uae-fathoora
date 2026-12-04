@@ -182,22 +182,27 @@ export default function TenantsPage() {
       if (typeof v === 'string' && v.trim()) data[k] = v.trim();
     });
 
-    ask(
-      {
-        title: 'Create tenant?',
-        description: 'Are you sure you want to create this tenant?',
-        confirmLabel: 'Create tenant',
-      },
-      async () => {
-        try {
-          await tenantApi.create(data);
-          setShowForm(false);
-          load();
-        } catch (err: any) {
-          setError(err.response?.data?.message ?? 'Failed to create tenant');
-        }
-      },
-    );
+    // Close Radix Dialog first — its focus trap blocks ConfirmModal clicks.
+    setShowForm(false);
+    window.setTimeout(() => {
+      ask(
+        {
+          title: 'Create tenant?',
+          description: 'Are you sure you want to create this tenant?',
+          confirmLabel: 'Create tenant',
+        },
+        async () => {
+          try {
+            await tenantApi.create(data);
+            load();
+          } catch (err: any) {
+            const message = err.response?.data?.message ?? 'Failed to create tenant';
+            setError(Array.isArray(message) ? message.join(', ') : message);
+            setShowForm(true);
+          }
+        },
+      );
+    }, 0);
   };
 
   const handleUpdate = (e: React.FormEvent<HTMLFormElement>) => {
@@ -213,23 +218,28 @@ export default function TenantsPage() {
       if (typeof v === 'string' && v.trim()) data[k] = v.trim();
     }
     data.isActive = fd.get('isActive') === 'on';
+    const tenantId = editingTenant.id;
 
-    ask(
-      {
-        title: 'Save tenant changes?',
-        description: 'Are you sure you want to save these changes?',
-        confirmLabel: 'Save changes',
-      },
-      async () => {
-        try {
-          await tenantApi.update(editingTenant.id, data);
-          setEditingTenant(null);
-          load();
-        } catch (err: any) {
-          setError(err.response?.data?.message ?? 'Failed to update tenant');
-        }
-      },
-    );
+    setEditingTenant(null);
+    window.setTimeout(() => {
+      ask(
+        {
+          title: 'Save tenant changes?',
+          description: 'Are you sure you want to save these changes?',
+          confirmLabel: 'Save changes',
+        },
+        async () => {
+          try {
+            await tenantApi.update(tenantId, data);
+            load();
+          } catch (err: any) {
+            const message = err.response?.data?.message ?? 'Failed to update tenant';
+            setError(Array.isArray(message) ? message.join(', ') : message);
+            load();
+          }
+        },
+      );
+    }, 0);
   };
 
   const handleSaveLegalEntity = (e: React.FormEvent<HTMLFormElement>) => {
@@ -505,6 +515,12 @@ export default function TenantsPage() {
           ) : null}
         </DialogContent>
       </Dialog>
+
+      {error && !showForm && !editingTenant ? (
+        <p className="alert-error" role="alert">
+          {error}
+        </p>
+      ) : null}
 
       <section className="page-filters" aria-label="Tenant filters">
         <form className="filter-bar" onSubmit={applySearch}>

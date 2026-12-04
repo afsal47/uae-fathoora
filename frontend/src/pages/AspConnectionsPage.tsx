@@ -400,6 +400,7 @@ export default function AspConnectionsPage() {
     null,
   );
   const [createProviderId, setCreateProviderId] = useState('');
+  const [createLegalEntityId, setCreateLegalEntityId] = useState('');
   const [createEnvironment, setCreateEnvironment] = useState<'SANDBOX' | 'PRODUCTION'>(
     'SANDBOX',
   );
@@ -536,22 +537,28 @@ export default function AspConnectionsPage() {
       credentials,
     };
 
-    ask(
-      {
-        title: 'Create ASP connection?',
-        description: 'Are you sure you want to create this connection?',
-        confirmLabel: 'Create connection',
-      },
-      async () => {
-        try {
-          await aspConnectionApi.create(selectedTenant, data);
-          setShowForm(false);
-          await reloadConnections(selectedTenant);
-        } catch (err: unknown) {
-          setError(readErrorMessage(err, 'Failed to create connection'));
-        }
-      },
-    );
+    setShowForm(false);
+    window.setTimeout(() => {
+      ask(
+        {
+          title: 'Create ASP connection?',
+          description: 'Are you sure you want to create this connection?',
+          confirmLabel: 'Create connection',
+        },
+        async () => {
+          try {
+            await aspConnectionApi.create(selectedTenant, data);
+            await reloadConnections(selectedTenant);
+            showToast('success', 'Connection created');
+          } catch (err: unknown) {
+            const message = readErrorMessage(err, 'Failed to create connection');
+            setError(message);
+            showToast('error', message);
+            setShowForm(true);
+          }
+        },
+      );
+    }, 0);
   };
 
   const handleUpdate = (e: React.FormEvent<HTMLFormElement>) => {
@@ -560,6 +567,7 @@ export default function AspConnectionsPage() {
     setError('');
     const fd = new FormData(e.currentTarget);
     const credentials = collectCredentialsFromForm(fd, editCreds.fields);
+    const connectionId = editing.id;
 
     const data: Record<string, unknown> = {
       environment: String(fd.get('environment')),
@@ -567,47 +575,107 @@ export default function AspConnectionsPage() {
       credentials,
     };
 
-    ask(
-      {
-        title: 'Save connection changes?',
-        description: 'Are you sure you want to save these changes?',
-        confirmLabel: 'Save changes',
-      },
-      async () => {
-        try {
-          await aspConnectionApi.update(selectedTenant, editing.id, data);
-          setEditing(null);
-          await reloadConnections(selectedTenant);
-          showToast('success', 'Connection updated');
-        } catch (err: unknown) {
-          setError(readErrorMessage(err, 'Failed to update connection'));
-        }
-      },
-    );
+    setEditing(null);
+    window.setTimeout(() => {
+      ask(
+        {
+          title: 'Save connection changes?',
+          description: 'Are you sure you want to save these changes?',
+          confirmLabel: 'Save changes',
+        },
+        async () => {
+          try {
+            await aspConnectionApi.update(selectedTenant, connectionId, data);
+            await reloadConnections(selectedTenant);
+            showToast('success', 'Connection updated');
+          } catch (err: unknown) {
+            const message = readErrorMessage(err, 'Failed to update connection');
+            setError(message);
+            showToast('error', message);
+          }
+        },
+      );
+    }, 0);
   };
 
-  const handleActivate = (connection: AspConnection, status: string) => {
-    const activating = status === 'ACTIVE';
+  const handleActivate = (connection: AspConnection, nextStatus: 'ACTIVE' | 'INACTIVE') => {
+    const activating = nextStatus === 'ACTIVE';
+    const label = `${connection.legalEntity?.code ?? 'Legal entity'} · ${connection.environment}`;
     ask(
       {
         title: activating ? 'Activate connection?' : 'Deactivate connection?',
         description: activating
-          ? 'Are you sure you want to activate this connection?'
-          : 'Are you sure you want to deactivate this connection?',
+          ? `Activate ${label}? This becomes the active ${connection.environment} ASP for invoice processing.`
+          : `Deactivate ${label}? Invoice submissions will stop using this connection until you activate it again.`,
         confirmLabel: activating ? 'Activate' : 'Deactivate',
         tone: activating ? 'primary' : 'danger',
       },
       async () => {
         setError('');
         try {
-          await aspConnectionApi.update(selectedTenant, connection.id, { status });
+          await aspConnectionApi.update(selectedTenant, connection.id, {
+            status: nextStatus,
+          });
+          // Update UI immediately so Activate ↔ Deactivate swaps without waiting on reload.
+          setConnections((prev) =>
+            prev.map((row) => {
+              if (row.id === connection.id) {
+                return { ...row, status: nextStatus };
+              }
+              if (
+                activating &&
+                row.legalEntityId === connection.legalEntityId &&
+                row.environment === connection.environment &&
+                row.status === 'ACTIVE'
+              ) {
+                return { ...row, status: 'INACTIVE' };
+              }
+              return row;
+            }),
+          );
+          showToast(
+            'success',
+            activating ? 'Connection activated' : 'Connection deactivated',
+          );
           await reloadConnections(selectedTenant);
         } catch (err: unknown) {
-          setError(readErrorMessage(err, 'Failed to update connection'));
+          const message = readErrorMessage(err, 'Failed to update connection');
+          setError(message);
+          showToast('error', message);
         }
       },
     );
   };
+
+  const usedEnvironmentsForCreate = useMemo(() => {
+    if (!createLegalEntityId) return new Set<string>();
+    return new Set(
+      connections
+        .filter((c) => c.legalEntityId === createLegalEntityId)
+        .map((c) => c.environment.toUpperCase()),
+    );
+  }, [connections, createLegalEntityId]);
+
+  const availableCreateEnvironments = useMemo(() => {
+    const all: Array<'SANDBOX' | 'PRODUCTION'> = ['SANDBOX', 'PRODUCTION'];
+    return all.filter((env) => !usedEnvironmentsForCreate.has(env));
+  }, [usedEnvironmentsForCreate]);
+
+  const availableEditEnvironments = useMemo(() => {
+    if (!editing) return ['SANDBOX', 'PRODUCTION'] as Array<'SANDBOX' | 'PRODUCTION'>;
+    const usedByOthers = new Set(
+      connections
+        .filter(
+          (c) =>
+            c.legalEntityId === editing.legalEntityId && c.id !== editing.id,
+        )
+        .map((c) => c.environment.toUpperCase()),
+    );
+    const all: Array<'SANDBOX' | 'PRODUCTION'> = ['SANDBOX', 'PRODUCTION'];
+    return all.filter(
+      (env) => !usedByOthers.has(env) || env === editing.environment.toUpperCase(),
+    );
+  }, [connections, editing]);
 
   const handleTest = async (connection: AspConnection) => {
     try {
@@ -639,8 +707,17 @@ export default function AspConnectionsPage() {
             onClick={() => {
               setError('');
               setEditing(null);
-              setCreateProviderId(providers[0]?.id ?? '');
-              setCreateEnvironment('SANDBOX');
+              const firstEntityId = legalEntities[0]?.id ?? '';
+              setCreateLegalEntityId(firstEntityId);
+              setCreateProviderId(
+                selectableProviders[0]?.id ?? providers[0]?.id ?? '',
+              );
+              const used = new Set(
+                connections
+                  .filter((c) => c.legalEntityId === firstEntityId)
+                  .map((c) => c.environment.toUpperCase()),
+              );
+              setCreateEnvironment(used.has('SANDBOX') ? 'PRODUCTION' : 'SANDBOX');
               setShowForm(true);
             }}
           >
@@ -775,7 +852,7 @@ export default function AspConnectionsPage() {
                         ) : (
                           <button
                             type="button"
-                            className="btn btn-secondary btn-sm btn-action-status"
+                            className="btn btn-primary btn-sm btn-action-status"
                             onClick={() => handleActivate(c, 'ACTIVE')}
                           >
                             Activate
@@ -802,7 +879,22 @@ export default function AspConnectionsPage() {
         <form onSubmit={handleCreate} className="form-grid">
           {error ? <p className="form-error">{error}</p> : null}
           <Field label="Legal entity" tooltip={CONNECTION_FIELD_TOOLTIPS.legalEntity}>
-            <select className="input" name="legalEntityId" required>
+            <select
+              className="input"
+              name="legalEntityId"
+              required
+              value={createLegalEntityId}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setCreateLegalEntityId(nextId);
+                const used = new Set(
+                  connections
+                    .filter((c) => c.legalEntityId === nextId)
+                    .map((c) => c.environment.toUpperCase()),
+                );
+                setCreateEnvironment(used.has('SANDBOX') ? 'PRODUCTION' : 'SANDBOX');
+              }}
+            >
               {legalEntities.map((le) => (
                 <option key={le.id} value={le.id}>
                   {le.code} — {le.name}
@@ -833,19 +925,36 @@ export default function AspConnectionsPage() {
             </select>
           </Field>
           <Field label="Environment" tooltip={CONNECTION_FIELD_TOOLTIPS.environment}>
-            <select
-              className="input"
-              name="environment"
-              value={createEnvironment}
-              onChange={(e) =>
-                setCreateEnvironment(
-                  e.target.value === 'PRODUCTION' ? 'PRODUCTION' : 'SANDBOX',
-                )
-              }
-            >
-              <option value="SANDBOX">SANDBOX</option>
-              <option value="PRODUCTION">PRODUCTION</option>
-            </select>
+            {availableCreateEnvironments.length === 0 ? (
+              <>
+                <input type="hidden" name="environment" value={createEnvironment} />
+                <p className="form-error">
+                  This legal entity already has SANDBOX and PRODUCTION connections.
+                  Only one of each is allowed.
+                </p>
+              </>
+            ) : (
+              <select
+                className="input"
+                name="environment"
+                value={
+                  availableCreateEnvironments.includes(createEnvironment)
+                    ? createEnvironment
+                    : availableCreateEnvironments[0]
+                }
+                onChange={(e) =>
+                  setCreateEnvironment(
+                    e.target.value === 'PRODUCTION' ? 'PRODUCTION' : 'SANDBOX',
+                  )
+                }
+              >
+                {availableCreateEnvironments.map((env) => (
+                  <option key={env} value={env}>
+                    {env}
+                  </option>
+                ))}
+              </select>
+            )}
           </Field>
           <Field label="Status" tooltip={CONNECTION_FIELD_TOOLTIPS.status}>
             <StatusToggle />
@@ -856,7 +965,14 @@ export default function AspConnectionsPage() {
             hint={createCreds.hint}
           />
           <div className="form-actions">
-            <button type="submit" className="btn btn-primary">
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={
+                selectableProviders.length === 0 ||
+                availableCreateEnvironments.length === 0
+              }
+            >
               Create
             </button>
           </div>
@@ -900,7 +1016,11 @@ export default function AspConnectionsPage() {
               <select
                 className="input"
                 name="environment"
-                value={editEnvironment}
+                value={
+                  availableEditEnvironments.includes(editEnvironment)
+                    ? editEnvironment
+                    : availableEditEnvironments[0] ?? editEnvironment
+                }
                 required
                 onChange={(e) =>
                   setEditEnvironment(
@@ -908,8 +1028,11 @@ export default function AspConnectionsPage() {
                   )
                 }
               >
-                <option value="SANDBOX">SANDBOX</option>
-                <option value="PRODUCTION">PRODUCTION</option>
+                {availableEditEnvironments.map((env) => (
+                  <option key={env} value={env}>
+                    {env}
+                  </option>
+                ))}
               </select>
             </Field>
             <Field label="Status" tooltip={CONNECTION_FIELD_TOOLTIPS.status}>
