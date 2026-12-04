@@ -9,11 +9,11 @@ export default function DashboardPage() {
 
   useEffect(() => {
     Promise.all([
-      tenantApi.list().catch(() => []),
-      invoiceApi.list().catch(() => []),
+      tenantApi.list().catch(() => [] as Tenant[]),
+      invoiceApi.list().catch(() => [] as Invoice[]),
     ]).then(([t, i]) => {
-      setTenants(t);
-      setInvoices(i);
+      setTenants(Array.isArray(t) ? t : []);
+      setInvoices(Array.isArray(i) ? i : []);
       setLoading(false);
     });
   }, []);
@@ -22,21 +22,27 @@ export default function DashboardPage() {
     return <div className="loading-state">Loading…</div>;
   }
 
-  const totalIntegrations = tenants.reduce((s, t) => s + (t.integrations?.length ?? 0), 0);
-  const accepted = invoices.filter(
+  const tenantRows = Array.isArray(tenants) ? tenants : [];
+  const invoiceRows = Array.isArray(invoices) ? invoices : [];
+
+  const totalIntegrations = tenantRows.reduce(
+    (s, t) => s + (t.integrations?.length ?? 0),
+    0,
+  );
+  const accepted = invoiceRows.filter(
     (i) => i.status === 'ACCEPTED' || i.status === 'COMPLETED',
   ).length;
-  const rejected = invoices.filter((i) => i.status === 'REJECTED').length;
-  const pending = invoices.filter((i) =>
+  const rejected = invoiceRows.filter((i) => i.status === 'REJECTED').length;
+  const pending = invoiceRows.filter((i) =>
     ['DRAFT', 'QUEUED', 'SUBMITTING', 'SUBMITTED', 'SUBMISSION_UNKNOWN'].includes(
       i.status,
     ),
   ).length;
 
   const stats = [
-    { label: 'Tenants', value: tenants.length, icon: Building2, tone: '' },
+    { label: 'Tenants', value: tenantRows.length, icon: Building2, tone: '' },
     { label: 'Integrations', value: totalIntegrations, icon: Cable, tone: '' },
-    { label: 'Total Invoices', value: invoices.length, icon: FileText, tone: 'is-muted' },
+    { label: 'Total Invoices', value: invoiceRows.length, icon: FileText, tone: 'is-muted' },
     { label: 'Accepted', value: accepted, icon: CheckCircle, tone: 'is-success' },
     { label: 'Rejected', value: rejected, icon: XCircle, tone: 'is-danger' },
     { label: 'Pending', value: pending, icon: Clock, tone: 'is-warning' },
@@ -64,7 +70,7 @@ export default function DashboardPage() {
         ))}
       </div>
 
-      {invoices.length > 0 && (
+      {invoiceRows.length > 0 && (
         <div className="panel">
           <div className="panel-header">
             <h2 className="panel-title">Recent invoices</h2>
@@ -81,7 +87,7 @@ export default function DashboardPage() {
                 </tr>
               </thead>
               <tbody>
-                {invoices.slice(0, 5).map((inv) => (
+                {invoiceRows.slice(0, 5).map((inv) => (
                   <tr key={inv.id}>
                     <td className="cell-strong">{inv.invoiceNumber}</td>
                     <td className="cell-wrap">{inv.sellerName}</td>

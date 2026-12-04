@@ -308,8 +308,13 @@ export type Invoice = {
   sourcePayload?: InvoiceSourcePayload | null;
 };
 
+/** Nest list endpoints must return arrays; HTML/error bodies crash .map/.reduce. */
+function asArray<T>(data: unknown): T[] {
+  return Array.isArray(data) ? data : [];
+}
+
 export const tenantApi = {
-  list: () => api.get<Tenant[]>('/tenants').then(r => r.data),
+  list: () => api.get<Tenant[]>('/tenants').then((r) => asArray<Tenant>(r.data)),
   get: (id: string) => api.get<Tenant>(`/tenants/${id}`).then(r => r.data),
   getByCode: (code: string) => api.get<Tenant>(`/tenants/code/${code}`).then(r => r.data),
   create: (data: Record<string, unknown>) => api.post<Tenant>('/tenants', data).then(r => r.data),
@@ -317,7 +322,10 @@ export const tenantApi = {
 };
 
 export const integrationApi = {
-  list: (tenantId: string) => api.get<Integration[]>(`/tenants/${tenantId}/integrations`).then(r => r.data),
+  list: (tenantId: string) =>
+    api
+      .get<Integration[]>(`/tenants/${tenantId}/integrations`)
+      .then((r) => asArray<Integration>(r.data)),
   get: (tenantId: string, id: string) => api.get<Integration>(`/tenants/${tenantId}/integrations/${id}`).then(r => r.data),
   create: (tenantId: string, data: Record<string, unknown>) => api.post<Integration>(`/tenants/${tenantId}/integrations`, data).then(r => r.data),
   update: (tenantId: string, id: string, data: Record<string, unknown>) => api.patch<Integration>(`/tenants/${tenantId}/integrations/${id}`, data).then(r => r.data),
@@ -325,7 +333,8 @@ export const integrationApi = {
 };
 
 export const invoiceApi = {
-  list: () => api.get<Invoice[]>('/admin/invoices').then(r => r.data),
+  list: () =>
+    api.get<Invoice[]>('/admin/invoices').then((r) => asArray<Invoice>(r.data)),
   get: (id: number | string) =>
     api.get<Invoice>(`/admin/invoices/${id}`).then((r) => r.data),
   syncStatus: (id: number | string) =>
@@ -429,11 +438,14 @@ export type AspConnection = {
 };
 
 export const aspProviderApi = {
-  list: () => api.get<AspProvider[]>('/asp-providers').then((r) => r.data),
+  list: () =>
+    api
+      .get<AspProvider[]>('/asp-providers')
+      .then((r) => asArray<AspProvider>(r.data)),
   listAdapters: () =>
     api
       .get<AspAdapterCatalogItem[]>('/asp-providers/adapters')
-      .then((r) => r.data),
+      .then((r) => asArray<AspAdapterCatalogItem>(r.data)),
   update: (id: string, data: Record<string, unknown>) =>
     api.patch<AspProvider>(`/asp-providers/${id}`, data).then((r) => r.data),
   /** Read-only seeded endpoint settings (adapter-owned; not admin-editable). */
@@ -447,7 +459,7 @@ export const legalEntityApi = {
   list: (tenantId: string) =>
     api
       .get<LegalEntity[]>(`/tenants/${tenantId}/legal-entities`)
-      .then((r) => r.data),
+      .then((r) => asArray<LegalEntity>(r.data)),
   create: (tenantId: string, data: Record<string, unknown>) =>
     api
       .post<LegalEntity>(`/tenants/${tenantId}/legal-entities`, data)
@@ -464,7 +476,7 @@ export const aspConnectionApi = {
       .get<AspConnection[]>(`/tenants/${tenantId}/asp-connections`, {
         params: legalEntityId ? { legalEntityId } : undefined,
       })
-      .then((r) => r.data),
+      .then((r) => asArray<AspConnection>(r.data)),
   create: (tenantId: string, data: Record<string, unknown>) =>
     api
       .post<AspConnection>(`/tenants/${tenantId}/asp-connections`, data)
