@@ -10,12 +10,19 @@ import {
   AspDeleteResult,
   AspDocumentStatusResult,
   AspInvalidDocumentsResult,
+  AspMlsItem,
   AspMlsListResult,
   AspRetryResult,
   AspRuntimeCredentials,
   AspTddDetailResult,
 } from '../../asp.types';
 import { EvatraAdapter } from './evatra.adapter';
+import {
+  buildHubTddSnapshot,
+  mergeHubTddIntoAspResponse,
+  readHubTddFromAspResponse,
+  mapTddStatusToTaxReporting,
+} from './evatra-tdd.util';
 
 function isUuid(value: unknown): value is string {
   return (
@@ -77,6 +84,7 @@ export class EvatraAspService {
       invoiceId,
       companyId,
     );
+    await this.persistTddSnapshot(invoice, result);
     return { ...result, hubInvoiceId };
   }
 
@@ -126,6 +134,17 @@ export class EvatraAspService {
       resolvedTddId,
       companyId,
     );
+    const previous = readHubTddFromAspResponse(invoice.aspResponse);
+    const tddForSnapshot: AspTddDetailResult = {
+      ok: true,
+      tddId: resolvedTddId,
+      status: previous?.status,
+      invoiceInstanceIdentifier: previous?.invoiceInstanceIdentifier,
+      tddInstanceIdentifier: previous?.tddInstanceIdentifier,
+      message: previous?.lastError ?? undefined,
+      raw: {},
+    };
+    await this.persistTddSnapshot(invoice, tddForSnapshot, result.items);
     return { ...result, hubInvoiceId, tddId: resolvedTddId };
   }
 
@@ -330,6 +349,42 @@ export class EvatraAspService {
     });
 
     return { runtime, invoice };
+  }
+
+  /**
+   * Persist TDD snapshot on the Hub invoice and align taxReportingStatus.
+   * COMPLETED hub status does not imply tax success — tax follows TDD.
+   */
+  private async persistTddSnapshot(
+    invoice: {
+      id: number;
+      aspResponse: string | null;
+      taxReportingStatus?: string | null;
+      providerErrorMessage?: string | null;
+    },
+    tdd: AspTddDetailResult,
+    mlsItems?: AspMlsItem[],
+  ): Promise<void> {
+    const previous = readHubTddFromAspResponse(invoice.aspResponse);
+    const snapshot = buildHubTddSnapshot({ tdd, mlsItems, previous });
+    const taxReportingStatus = mapTddStatusToTaxReporting(snapshot.status);
+    const aspResponse = mergeHubTddIntoAspResponse(
+      invoice.aspResponse,
+      snapshot,
+    );
+
+    await this.prisma.invoice.update({
+      where: { id: invoice.id },
+      data: {
+        aspResponse,
+        ...(taxReportingStatus
+          ? { taxReportingStatus }
+          : {}),
+        ...(snapshot.lastError
+          ? { providerErrorMessage: snapshot.lastError.slice(0, 2000) }
+          : {}),
+      },
+    });
   }
 
   private requireAspIds(

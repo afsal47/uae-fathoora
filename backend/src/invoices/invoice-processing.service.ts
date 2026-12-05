@@ -21,6 +21,7 @@ import { randomUUID } from 'crypto';
 import {
   ASP_SUBMISSION_STATUS,
   HUB_PROCESSING_STATUS,
+  TAX_REPORTING_STATUS,
 } from '../asp/status/internal-status';
 import {
   classifySubmissionFailure,
@@ -47,6 +48,12 @@ import {
   parseAspPassthrough,
 } from './asp-payload.storage';
 import { CreateInvoiceDto } from './dto/create-invoice.dto';
+import {
+  buildHubTddSnapshot,
+  mergeHubTddIntoAspResponse,
+  readHubTddFromAspResponse,
+  mapTddStatusToTaxReporting,
+} from '../asp/providers/evatra/evatra-tdd.util';
 
 @Injectable()
 export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
@@ -852,11 +859,13 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
         result.companyId ||
         this.readAspCompanyId(JSON.stringify(result.raw)) ||
         this.readAspCompanyId(invoice.aspResponse);
+      const previousHubTdd = readHubTddFromAspResponse(invoice.aspResponse);
       const enrichedAspResponse = {
         ...result.raw,
         ...(companyId ? { companyId } : {}),
         ...(aspInvoiceId ? { invoiceId: aspInvoiceId } : {}),
         trackingId: result.trackingId || trackingId,
+        ...(previousHubTdd ? { hubTdd: previousHubTdd } : {}),
       };
       const enrichedAspResponseJson = JSON.stringify(enrichedAspResponse);
       const hadCompanyId = Boolean(this.readAspCompanyId(invoice.aspResponse));
@@ -871,7 +880,8 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
         (invoice.rejectionReason || null) !== nextRejection;
 
       // Polling should not spam events when ASP status/meta is unchanged.
-      // Still quietly store newly discovered companyId/invoiceId for retry.
+      // Still quietly store newly discovered companyId/invoiceId for retry,
+      // then refresh TDD/tax reporting when ASP ids are known.
       if (!statusChanged && !metaChanged) {
         if (idsNewlyLearned) {
           await this.prisma.invoice.update({
@@ -879,7 +889,14 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
             data: { aspResponse: enrichedAspResponseJson },
           });
         }
-        return invoice;
+        await this.syncTddTaxReporting(invoice.id);
+        return this.prisma.invoice.findUniqueOrThrow({
+          where: { id: invoice.id },
+          include: {
+            lines: true,
+            events: { orderBy: { createdAt: 'asc' } },
+          },
+        });
       }
 
       const statusData = this.buildStatusUpdate(
@@ -888,7 +905,9 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
       );
       const normalized = result.normalized;
 
-      const updated = await this.prisma.invoice.update({
+      // Document-status keeps tax PENDING unless ASP sends an explicit tax field.
+      // TDD sync below is the source of truth for taxReportingStatus.
+      await this.prisma.invoice.update({
         where: { id: invoice.id },
         data: {
           status: result.status,
@@ -901,7 +920,12 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
           lastSubmissionError: null,
           aspSubmissionStatus: normalized?.aspSubmissionStatus ?? undefined,
           peppolDeliveryStatus: normalized?.peppolDeliveryStatus ?? undefined,
-          taxReportingStatus: normalized?.taxReportingStatus ?? undefined,
+          taxReportingStatus:
+            invoice.taxReportingStatus === TAX_REPORTING_STATUS.FAILED ||
+            invoice.taxReportingStatus === TAX_REPORTING_STATUS.REPORTED ||
+            invoice.taxReportingStatus === TAX_REPORTING_STATUS.REJECTED
+              ? invoice.taxReportingStatus
+              : (normalized?.taxReportingStatus ?? undefined),
           providerStatusRaw: normalized?.providerStatusRaw ?? undefined,
           providerErrorMessage: normalized?.providerErrorMessage ?? undefined,
           aspResponse: enrichedAspResponseJson,
@@ -917,15 +941,16 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
             },
           },
         },
-        include: {
-          lines: true,
-          events: {
-            orderBy: { createdAt: 'asc' },
-          },
-        },
       });
 
-      return updated;
+      await this.syncTddTaxReporting(invoice.id);
+      return this.prisma.invoice.findUniqueOrThrow({
+        where: { id: invoice.id },
+        include: {
+          lines: true,
+          events: { orderBy: { createdAt: 'asc' } },
+        },
+      });
     } catch (error) {
       const message =
         error instanceof Error
@@ -1096,6 +1121,80 @@ export class InvoiceProcessingService implements OnModuleInit, OnModuleDestroy {
     } catch (error) {
       this.logger.warn(
         `Failed to archive submission for invoice ${params.invoiceId} attempt ${params.attemptNo}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
+
+  /**
+   * Fetch Peppol TDD for an invoice, persist hubTdd snapshot, and align
+   * taxReportingStatus. Safe no-op when ASP ids are missing or provider
+   * has no TDD path.
+   */
+  async syncTddTaxReporting(invoiceId: number): Promise<void> {
+    const invoice = await this.prisma.invoice.findUnique({
+      where: { id: invoiceId },
+      include: {
+        tenant: true,
+        integration: true,
+        legalEntity: true,
+        aspConnection: {
+          include: { aspProvider: true, credentials: true },
+        },
+      },
+    });
+    if (!invoice) return;
+
+    const aspInvoiceId =
+      this.readAspInvoiceId(invoice.aspResponse) ||
+      this.readDocumentUuid(invoice.aspPayload);
+    const companyId = this.readAspCompanyId(invoice.aspResponse);
+    if (!aspInvoiceId || !companyId) return;
+
+    try {
+      const { provider, runtime } =
+        await this.resolveAdapterForInvoice(invoice);
+      const tdd = await provider.getTdd(runtime, aspInvoiceId, companyId);
+      let mlsItems;
+      if (tdd.tddId?.trim()) {
+        try {
+          const mls = await provider.getTddMlsList(
+            runtime,
+            tdd.tddId.trim(),
+            companyId,
+          );
+          mlsItems = mls.items;
+        } catch (mlsError) {
+          this.logger.warn(
+            `TDD MLS sync skipped for invoice ${invoiceId}: ${
+              mlsError instanceof Error ? mlsError.message : String(mlsError)
+            }`,
+          );
+        }
+      }
+
+      const previous = readHubTddFromAspResponse(invoice.aspResponse);
+      const snapshot = buildHubTddSnapshot({ tdd, mlsItems, previous });
+      const taxReportingStatus = mapTddStatusToTaxReporting(snapshot.status);
+      const aspResponse = mergeHubTddIntoAspResponse(
+        invoice.aspResponse,
+        snapshot,
+      );
+
+      await this.prisma.invoice.update({
+        where: { id: invoice.id },
+        data: {
+          aspResponse,
+          ...(taxReportingStatus ? { taxReportingStatus } : {}),
+          ...(snapshot.lastError
+            ? { providerErrorMessage: snapshot.lastError.slice(0, 2000) }
+            : {}),
+        },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `TDD tax sync skipped for invoice ${invoiceId}: ${
           error instanceof Error ? error.message : String(error)
         }`,
       );

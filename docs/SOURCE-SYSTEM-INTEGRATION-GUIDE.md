@@ -318,9 +318,14 @@ For GET, sign empty JSON object: `HMAC-SHA256(`${timestamp}.{}`)`.
 | Field | Use in IBMS |
 |-------|-------------|
 | `id` | Hub invoice column |
-| `status` | Status column (`COMPLETED`/`ACCEPTED` → Posted, `FAILED`/`REJECTED` → Failed, else Processing) |
+| `status` | Invoice ASP layer only (`COMPLETED`/`ACCEPTED` → Posted, `FAILED`/`REJECTED` → Failed, else Processing). **Does not mean tax filing success.** |
+| `taxReportingStatus` | Tax layer (`PENDING` / `REPORTED` / `FAILED` / `REJECTED`). Prefer this + `tddStatus` for tax UI. |
+| `tddId` / `tddStatus` / `tddLastError` | Peppol TDD snapshot from Hub’s last TDD sync |
 | `aspReferenceId` | ASP reference column |
-| `rejectionReason` | Reject reason column |
+| `rejectionReason` | Invoice reject reason (ASP document status) |
+| `providerErrorMessage` | ASP/TDD error text when known |
+
+**Layer reminder:** `status=COMPLETED` can still have `tddStatus=TDD_FAILED` / `taxReportingStatus=FAILED`. Show tax fail separately (e.g. Posted – Tax failed).
 
 ### After a failed or rejected submission
 
@@ -373,4 +378,6 @@ EINVOICE_SOURCE_SYSTEM=IBMS_BROKING
 - Admin Dashboard: `http://localhost:5173`
 - Spec source: Evatra Data Dictionary Excel (Invoice Types / Codes / Calculation Layers)
 
-IBMS status is poll-only. Hub auto-syncs from ASP in the background.
+IBMS status is poll-only. Hub auto-syncs from ASP in the background, and refreshes Peppol TDD → `taxReportingStatus` / `tdd*` fields when tax is still pending or failed.
+
+Evatra detail APIs (optional, for drawers): `GET /v1/evatra/invoices/{id}/tdd`, `/mls`, `/tdd-mls`, `/document-status`. Prefer status poll first — Hub persists TDD summary onto status.

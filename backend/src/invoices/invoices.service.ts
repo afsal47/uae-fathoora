@@ -20,6 +20,7 @@ import {
 } from '../asp/pint-ae-payload.builder';
 import { buildPintAeXml } from '../asp/pint-ae-xml.builder';
 import { HUB_PROCESSING_STATUS } from '../asp/status/internal-status';
+import { readHubTddFromAspResponse } from '../asp/providers/evatra/evatra-tdd.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { QueueService } from '../queue/queue.service';
 import { CreateInvoiceDto } from './dto/create-invoice.dto';
@@ -338,6 +339,7 @@ export class InvoicesService {
     peppolDeliveryStatus: true,
     taxReportingStatus: true,
     providerStatusRaw: true,
+    providerErrorMessage: true,
     submissionAttempts: true,
     submittedAt: true,
     acceptedAt: true,
@@ -348,6 +350,7 @@ export class InvoicesService {
     aspMessageId: true,
     aspReferenceId: true,
     rejectionReason: true,
+    aspResponse: true,
     events: {
       orderBy: { createdAt: 'desc' as const },
       take: 10,
@@ -364,7 +367,7 @@ export class InvoicesService {
       throw new NotFoundException(`Invoice ${id} was not found.`);
     }
 
-    return invoice;
+    return this.toStatusResponse(invoice);
   }
 
   async findAllForIntegration(
@@ -499,7 +502,7 @@ export class InvoicesService {
       throw new NotFoundException(`Invoice ${id} was not found.`);
     }
 
-    return invoice;
+    return this.toStatusResponse(invoice);
   }
 
   /**
@@ -541,7 +544,30 @@ export class InvoicesService {
       );
     }
 
-    return invoice;
+    return this.toStatusResponse(invoice);
+  }
+
+  /**
+   * Strip aspResponse from the public status payload and expose hubTdd fields.
+   */
+  private toStatusResponse<
+    T extends {
+      aspResponse?: string | null;
+      providerErrorMessage?: string | null;
+    },
+  >(invoice: T) {
+    const { aspResponse, ...rest } = invoice;
+    const hubTdd = readHubTddFromAspResponse(aspResponse);
+    return {
+      ...(rest as Omit<T, 'aspResponse'>),
+      providerErrorMessage:
+        hubTdd?.lastError ?? invoice.providerErrorMessage ?? null,
+      tddId: hubTdd?.tddId ?? null,
+      tddStatus: hubTdd?.status ?? null,
+      tddLastError: hubTdd?.lastError ?? null,
+      invoiceInstanceIdentifier: hubTdd?.invoiceInstanceIdentifier ?? null,
+      tddInstanceIdentifier: hubTdd?.tddInstanceIdentifier ?? null,
+    };
   }
 
   private async getTenantIntegration(

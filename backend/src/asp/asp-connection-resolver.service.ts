@@ -30,6 +30,11 @@ export class AspConnectionResolverService {
   /**
    * Resolve the active ASP connection for a tenant/legal entity.
    * Provider code comes from the stored connection — never from invoice request body.
+   *
+   * When `environment` is omitted (invoice ingest default):
+   * 1) prefer ACTIVE PRODUCTION
+   * 2) if PRODUCTION is missing/inactive, fall back to ACTIVE SANDBOX
+   * When `environment` is set explicitly, only that environment is used.
    */
   async resolveForLegalEntity(params: {
     tenantId: string;
@@ -37,8 +42,6 @@ export class AspConnectionResolverService {
     environment?: string;
     connectionId?: string | null;
   }): Promise<AspConnectionWithProvider> {
-    const environment = (params.environment ?? 'PRODUCTION').toUpperCase();
-
     if (params.connectionId) {
       const byId = await this.prisma.aspConnection.findFirst({
         where: {
@@ -60,11 +63,46 @@ export class AspConnectionResolverService {
       return byId;
     }
 
-    const active = await this.prisma.aspConnection.findMany({
-      where: {
+    const preferred = params.environment?.trim().toUpperCase();
+    const environments = preferred
+      ? [preferred]
+      : (['PRODUCTION', 'SANDBOX'] as const);
+
+    const tried: string[] = [];
+    for (const environment of environments) {
+      tried.push(environment);
+      const active = await this.findActiveConnectionsForEnvironment({
         tenantId: params.tenantId,
         legalEntityId: params.legalEntityId,
         environment,
+      });
+
+      if (active.length > 1) {
+        throw new BadRequestException(
+          `Legal entity ${params.legalEntityId} has ${active.length} ACTIVE ASP connections for ${environment}. Keep only one active connection or pass an explicit aspConnectionId.`,
+        );
+      }
+
+      if (active.length === 1) {
+        return active[0];
+      }
+    }
+
+    throw new BadRequestException(
+      `No ACTIVE ASP connection for legal entity ${params.legalEntityId} (tried ${tried.join(' then ')}). Activate PRODUCTION or SANDBOX in ASP Connection Management.`,
+    );
+  }
+
+  private async findActiveConnectionsForEnvironment(params: {
+    tenantId: string;
+    legalEntityId: string;
+    environment: string;
+  }): Promise<AspConnectionWithProvider[]> {
+    return this.prisma.aspConnection.findMany({
+      where: {
+        tenantId: params.tenantId,
+        legalEntityId: params.legalEntityId,
+        environment: params.environment,
         status: 'ACTIVE',
       },
       include: {
@@ -74,21 +112,6 @@ export class AspConnectionResolverService {
       },
       orderBy: { updatedAt: 'desc' },
     });
-
-    if (active.length > 1) {
-      throw new BadRequestException(
-        `Legal entity ${params.legalEntityId} has ${active.length} ACTIVE ASP connections for ${environment}. Keep only one active connection or pass an explicit aspConnectionId.`,
-      );
-    }
-
-    if (active.length === 1) {
-      return active[0];
-    }
-
-    // Legacy fallback: tenant.asp* fields when no AspConnection row exists yet.
-    throw new BadRequestException(
-      `No ACTIVE ASP connection for legal entity ${params.legalEntityId} (${environment}). Configure one in ASP Connection Management.`,
-    );
   }
 
   async resolveDefaultLegalEntityId(tenantId: string): Promise<string> {
