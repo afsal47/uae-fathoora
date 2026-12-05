@@ -491,6 +491,12 @@ export const aspConnectionApi = {
         `/tenants/${tenantId}/asp-connections/${id}/test`,
       )
       .then((r) => r.data),
+  delete: (tenantId: string, id: string) =>
+    api
+      .delete<{ ok: boolean; id: string }>(
+        `/tenants/${tenantId}/asp-connections/${id}`,
+      )
+      .then((r) => r.data),
 };
 
 // ── Admin Operations Portal ──────────────────────────────────────────

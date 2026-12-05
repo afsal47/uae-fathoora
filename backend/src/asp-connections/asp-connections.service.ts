@@ -380,6 +380,84 @@ export class AspConnectionsService {
     return this.maskConnection(updated);
   }
 
+  async remove(tenantId: string, id: string) {
+    const existing = await this.prisma.aspConnection.findFirst({
+      where: { id, tenantId },
+      include: {
+        aspProvider: true,
+        credentials: true,
+        versions: { select: { id: true } },
+      },
+    });
+    if (!existing) {
+      throw new NotFoundException(
+        `ASP connection ${id} was not found for tenant ${tenantId}.`,
+      );
+    }
+
+    const versionIds = existing.versions.map((v) => v.id);
+    const [invoiceRefs, submissionRefs] = await Promise.all([
+      this.prisma.invoice.count({
+        where: {
+          OR: [
+            { aspConnectionId: id },
+            ...(versionIds.length
+              ? [{ aspConnectionVersionId: { in: versionIds } }]
+              : []),
+          ],
+        },
+      }),
+      versionIds.length
+        ? this.prisma.invoiceSubmission.count({
+            where: { aspConnectionVersionId: { in: versionIds } },
+          })
+        : Promise.resolve(0),
+    ]);
+
+    if (invoiceRefs > 0 || submissionRefs > 0) {
+      throw new ConflictException(
+        'Cannot delete this ASP connection because invoices or submissions still reference it. Set it Inactive instead, or keep it for history.',
+      );
+    }
+
+    const before = publicConnectionAudit({
+      id: existing.id,
+      aspProviderId: existing.aspProviderId,
+      environment: existing.environment,
+      status: existing.status,
+      connectionVersion: existing.connectionVersion,
+      credentialRevision: existing.credentialRevision,
+      credentialKeys: existing.credentials.map((c) => c.key),
+    });
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.adminAuditLog.create({
+        data: {
+          id: randomUUID(),
+          category: 'ASP_CONNECTION',
+          action: 'CONNECTION_DELETED',
+          actor: 'admin',
+          targetType: 'AspConnection',
+          targetId: id,
+          summary: `Deleted ${existing.environment} connection for legal entity ${existing.legalEntityId}`,
+          beforeJson: JSON.stringify(before),
+          afterJson: null,
+        },
+      });
+
+      await tx.aspCredential.deleteMany({ where: { aspConnectionId: id } });
+      await tx.aspConnectionAudit.deleteMany({
+        where: { aspConnectionId: id },
+      });
+      await tx.aspConnectionVersion.deleteMany({
+        where: { aspConnectionId: id },
+      });
+      await tx.aspConnection.delete({ where: { id } });
+    });
+
+    return { ok: true, id };
+  }
+
   async testConnection(tenantId: string, id: string) {
     const connection = await this.prisma.aspConnection.findFirst({
       where: { id, tenantId },

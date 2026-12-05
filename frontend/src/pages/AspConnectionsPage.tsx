@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Pencil, Plus, RefreshCw, Search } from 'lucide-react';
+import { Pencil, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import ConfirmModal from '../components/ConfirmModal';
 import Modal from '../components/Modal';
 import SelectMenu from '../components/SelectMenu';
@@ -350,6 +350,30 @@ export default function AspConnectionsPage() {
     }, 0);
   };
 
+  const handleDelete = (connection: AspConnection) => {
+    setError('');
+    setShowForm(false);
+    setEditing(null);
+    ask(
+      {
+        title: 'Delete ASP connection?',
+        description: `Delete ${connection.aspProvider?.code ?? 'ASP'} (${connection.environment}) for ${connection.legalEntity?.code ?? 'this legal entity'}? This cannot be undone.`,
+        confirmLabel: 'Delete connection',
+        tone: 'danger',
+      },
+      async () => {
+        try {
+          await aspConnectionApi.delete(selectedTenant, connection.id);
+          await reloadConnections(selectedTenant);
+          showToast('success', 'Connection deleted');
+        } catch (err: unknown) {
+          const message = readErrorMessage(err, 'Failed to delete connection');
+          showToast('error', message);
+        }
+      },
+    );
+  };
+
   const usedEnvironmentsForCreate = useMemo(() => {
     if (!createLegalEntityId) return new Set<string>();
     return new Set(
@@ -559,6 +583,14 @@ export default function AspConnectionsPage() {
                           onClick={() => void handleTest(c)}
                         >
                           Test
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-link is-danger"
+                          title="Delete connection"
+                          onClick={() => handleDelete(c)}
+                        >
+                          <Trash2 size={14} /> Delete
                         </button>
                       </div>
                     </td>
