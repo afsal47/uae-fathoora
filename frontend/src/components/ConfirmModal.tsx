@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import Modal from './Modal';
 
 export type ConfirmTone = 'primary' | 'danger';
@@ -23,6 +24,26 @@ export default function ConfirmModal({
   onConfirm: () => void | Promise<void>;
   onCancel: () => void;
 }) {
+  const confirmRef = useRef(onConfirm);
+  const busyRef = useRef(busy);
+  confirmRef.current = onConfirm;
+  busyRef.current = busy;
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Enter' || busyRef.current) return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      // Don't steal Enter from textareas / contenteditable.
+      if (tag === 'textarea' || target?.isContentEditable) return;
+      event.preventDefault();
+      void confirmRef.current();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open]);
+
   return (
     <Modal
       open={open}

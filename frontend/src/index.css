@@ -635,6 +635,14 @@ body {
   color: #9a3412;
 }
 
+.btn-link.is-danger {
+  color: #b91c1c;
+}
+
+.btn-link.is-danger:hover {
+  color: #991b1b;
+}
+
 /* ── Forms ── */
 .field {
   min-width: 0;

@@ -55,7 +55,7 @@ export class InvoiceStatusResponseDto {
 
   @ApiProperty({
     description:
-      'Current processing status (backward-compatible hub status). Map to IBMS UI: QUEUED/SUBMITTING/SUBMITTED → Processing; ACCEPTED/COMPLETED → Posted; REJECTED/FAILED → Failed; CANCELLED → Cancelled.',
+      'Current processing status (backward-compatible hub status). Map to IBMS UI: QUEUED/SUBMITTING/SUBMITTED → Processing; ACCEPTED/COMPLETED → Posted (invoice ASP layer only — check taxReportingStatus / tddStatus for tax filing); REJECTED/FAILED → Failed; CANCELLED → Cancelled. COMPLETED does not mean TDD/tax success.',
     enum: [
       'DRAFT',
       'QUEUED',
@@ -93,13 +93,54 @@ export class InvoiceStatusResponseDto {
   peppolDeliveryStatus?: string | null;
 
   @ApiPropertyOptional({
-    description: 'Internal tax reporting stage',
+    description:
+      'Internal tax reporting stage (PENDING / REPORTED / FAILED / REJECTED). Driven by Peppol TDD when available — not implied by status=COMPLETED.',
     nullable: true,
   })
   taxReportingStatus?: string | null;
 
   @ApiPropertyOptional({ nullable: true })
   providerStatusRaw?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'ASP provider error / TDD fail reason when known',
+    nullable: true,
+  })
+  providerErrorMessage?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Peppol TDD id from last Hub TDD sync',
+    example: 'd6cf45fc-6f9d-4d99-913b-8b0ec9934b71',
+    nullable: true,
+  })
+  tddId?: string | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Peppol TDD status from last Hub TDD sync (e.g. TDD_FAILED). Separate from invoice status.',
+    example: 'TDD_FAILED',
+    nullable: true,
+  })
+  tddStatus?: string | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Best-known TDD fail reason (from tdd-mls errorLines when present; otherwise a Hub fallback). Never the generic “TDD detail retrieved” blurb.',
+    nullable: true,
+  })
+  tddLastError?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Peppol invoice instance identifier from TDD detail',
+    nullable: true,
+  })
+  invoiceInstanceIdentifier?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Peppol TDD instance identifier from TDD detail',
+    nullable: true,
+  })
+  tddInstanceIdentifier?: string | null;
 
   @ApiProperty({ example: 1 })
   submissionAttempts: number;

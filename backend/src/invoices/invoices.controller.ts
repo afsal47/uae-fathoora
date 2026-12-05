@@ -217,6 +217,9 @@ export class InvoicesController {
    * On IBMS status refresh: poll company ASP and persist any newer status on Hub,
    * then return the refreshed status payload. Falls back to last known Hub status
    * if ASP is unreachable.
+   *
+   * Also refreshes Peppol TDD → taxReportingStatus when invoice is already
+   * ACCEPTED/COMPLETED but tax is still PENDING/unknown (COMPLETED ≠ tax OK).
    */
   private async refreshHubStatusFromAsp(
     integrationId: string,
@@ -224,13 +227,29 @@ export class InvoicesController {
   ): Promise<StatusSnapshot> {
     const trackingId =
       invoice.aspMessageId?.trim() || invoice.aspReferenceId?.trim() || '';
-    if (!trackingId || !ASP_REFRESHABLE_STATUS_SET.has(invoice.status)) {
-      return invoice;
-    }
+    const taxNeedsRefresh =
+      invoice.status === 'ACCEPTED' ||
+      invoice.status === 'COMPLETED'
+        ? !invoice.taxReportingStatus ||
+          invoice.taxReportingStatus === 'PENDING' ||
+          invoice.tddStatus == null ||
+          (typeof invoice.tddStatus === 'string' &&
+            invoice.tddStatus.toUpperCase().includes('FAIL'))
+        : false;
 
-    try {
-      await this.invoiceProcessingService.syncAspStatus(invoice.id);
-    } catch {
+    if (trackingId && ASP_REFRESHABLE_STATUS_SET.has(invoice.status)) {
+      try {
+        await this.invoiceProcessingService.syncAspStatus(invoice.id);
+      } catch {
+        /* keep last known Hub status */
+      }
+    } else if (taxNeedsRefresh) {
+      try {
+        await this.invoiceProcessingService.syncTddTaxReporting(invoice.id);
+      } catch {
+        /* keep last known Hub status */
+      }
+    } else {
       return invoice;
     }
 

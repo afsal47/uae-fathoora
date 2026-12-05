@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -49,6 +50,11 @@ export class AspConnectionsController {
     @Body() dto: UpdateAspConnectionDto,
   ) {
     return this.service.update(tenantId, id, dto);
+  }
+
+  @Delete(':id')
+  remove(@Param('tenantId') tenantId: string, @Param('id') id: string) {
+    return this.service.remove(tenantId, id);
   }
 
   @Post(':id/test')
